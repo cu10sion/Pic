@@ -1,0 +1,665 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Archive,
+  FileSpreadsheet,
+  FolderOpen,
+  RotateCcw,
+  Search,
+  AlertTriangle,
+} from 'lucide-react';
+import {
+  COLUMN_LETTERS_A_TO_V,
+  DEFAULT_MAX_RECORDS_PER_FILE,
+  DEFAULT_PIC_COLUMN_INDEX,
+  SplitConfig,
+  WorkbookData,
+  ZipStructureMode,
+  analyzeSheet,
+  generateAllZipBlob,
+  groupAndSplitRecords,
+  readExcelFile,
+  triggerDownloadBlob,
+} from './utils/excelSplitter';
+import { createSampleWorkbookFile } from './utils/sampleExcel';
+import { UploadStage } from './components/UploadStage';
+import { PicBreakdownTable } from './components/PicBreakdownTable';
+import { DataPreviewTable } from './components/DataPreviewTable';
+
+type WorkspaceTab = 'summary' | 'preview';
+type PicFilterMode = 'all' | 'over' | 'within';
+
+export default function App() {
+  const hiddenFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [workbookData, setWorkbookData] = useState<WorkbookData | null>(null);
+  const [selectedSheet, setSelectedSheet] = useState<string>('');
+  const [config, setConfig] = useState<SplitConfig>({
+    headerRowNumber: 1,
+    picColumnIndex: DEFAULT_PIC_COLUMN_INDEX, // Column S
+    maxRecordsPerFile: DEFAULT_MAX_RECORDS_PER_FILE, // 50 rekod
+    caseInsensitivePic: false,
+    zipStructureMode: 'pic-zips',
+  });
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('summary');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterMode, setFilterMode] = useState<PicFilterMode>('all');
+  const [selectedPicKey, setSelectedPicKey] = useState<string>('');
+  const [selectedChunkId, setSelectedChunkId] = useState<string>('');
+
+  const [isLoadingFile, setIsLoadingFile] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [zipProgress, setZipProgress] = useState<{
+    active: boolean;
+    completed: number;
+    total: number;
+    currentFile: string;
+  } | null>(null);
+
+  const handleLoadFile = async (file: File) => {
+    setIsLoadingFile(true);
+    setErrorMessage(null);
+    try {
+      const data = await readExcelFile(file);
+      const firstSheet = data.sheetNames[0];
+      setWorkbookData(data);
+      setSelectedSheet(firstSheet);
+      setActiveTab('summary');
+      setSearchQuery('');
+      setFilterMode('all');
+      setSelectedPicKey('');
+      setSelectedChunkId('');
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Fail Excel tidak dapat dibaca. Sila pastikan format fail adalah sah (.xlsx, .xls, atau .csv).';
+      setErrorMessage(message);
+    } finally {
+      setIsLoadingFile(false);
+    }
+  };
+
+  const handleLoadSample = async () => {
+    const sampleFile = await createSampleWorkbookFile();
+    await handleLoadFile(sampleFile);
+  };
+
+  const handleDownloadSample = async () => {
+    const sampleFile = await createSampleWorkbookFile();
+    triggerDownloadBlob(sampleFile, sampleFile.name);
+  };
+
+  const handleReset = () => {
+    setWorkbookData(null);
+    setSelectedSheet('');
+    setErrorMessage(null);
+    setSearchQuery('');
+    setFilterMode('all');
+    setSelectedPicKey('');
+    setSelectedChunkId('');
+  };
+
+  const analysis = useMemo(() => {
+    if (!workbookData || !selectedSheet) return null;
+    try {
+      return analyzeSheet(workbookData.workbook, selectedSheet, config.headerRowNumber);
+    } catch {
+      return null;
+    }
+  }, [workbookData, selectedSheet, config.headerRowNumber]);
+
+  const summary = useMemo(() => {
+    if (!analysis) return null;
+    return groupAndSplitRecords(analysis, config);
+  }, [analysis, config]);
+
+  const filteredGroups = useMemo(() => {
+    if (!summary) return [];
+    const query = searchQuery.trim().toLowerCase();
+    return summary.groups.filter((group) => {
+      if (query && !group.picDisplayName.toLowerCase().includes(query)) {
+        return false;
+      }
+      if (filterMode === 'over' && group.totalRecords <= config.maxRecordsPerFile) {
+        return false;
+      }
+      if (filterMode === 'within' && group.totalRecords > config.maxRecordsPerFile) {
+        return false;
+      }
+      return true;
+    });
+  }, [summary, searchQuery, filterMode, config.maxRecordsPerFile]);
+
+  const handlePreviewChunk = (picKey: string, chunkId: string) => {
+    setSelectedPicKey(picKey);
+    setSelectedChunkId(chunkId);
+    setActiveTab('preview');
+  };
+
+  const handleDownloadAllZip = async () => {
+    if (!analysis || !summary || summary.totalFiles === 0) return;
+
+    setZipProgress({
+      active: true,
+      completed: 0,
+      total: summary.totalFiles,
+      currentFile: '',
+    });
+
+    try {
+      const zipBlob = await generateAllZipBlob(
+        analysis,
+        summary,
+        config.zipStructureMode,
+        (completed, total, currentFile) => {
+          setZipProgress({
+            active: true,
+            completed,
+            total,
+            currentFile,
+          });
+        }
+      );
+
+      const baseName = (workbookData?.fileName || 'Rekod_PIC').replace(/\.[^/.]+$/, '');
+      triggerDownloadBlob(zipBlob, `${baseName}_Pecahan_PIC.zip`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Ralat berlaku semasa menjana arkib ZIP.'
+      );
+    } finally {
+      setZipProgress(null);
+    }
+  };
+
+  const activePicColumnLetter =
+    COLUMN_LETTERS_A_TO_V[config.picColumnIndex] || 'S';
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <input
+        ref={hiddenFileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.xlsm,.xlsb,.csv"
+        className="sr-only"
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            handleLoadFile(e.target.files[0]);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Top Bar Contract: 3 zones separated by gap-8 */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-8 px-6 py-3.5 lg:px-8">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              if (workbookData) setActiveTab('summary');
+            }}
+            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          >
+            PecahExcel PIC
+          </a>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+            <button
+              type="button"
+              onClick={handleReset}
+              className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !workbookData
+                  ? 'text-slate-900 underline decoration-teal-600 decoration-2 underline-offset-8'
+                  : 'hover:text-slate-900'
+              }`}
+            >
+              Muat Naik Fail
+            </button>
+            <button
+              type="button"
+              disabled={!workbookData}
+              onClick={() => setActiveTab('summary')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                !workbookData
+                  ? 'cursor-not-allowed text-slate-300'
+                  : activeTab === 'summary'
+                  ? 'text-slate-900 underline decoration-teal-600 decoration-2 underline-offset-8 cursor-pointer'
+                  : 'hover:text-slate-900 cursor-pointer'
+              }`}
+            >
+              Ringkasan PIC
+            </button>
+            <button
+              type="button"
+              disabled={!workbookData}
+              onClick={() => setActiveTab('preview')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                !workbookData
+                  ? 'cursor-not-allowed text-slate-300'
+                  : activeTab === 'preview'
+                  ? 'text-slate-900 underline decoration-teal-600 decoration-2 underline-offset-8 cursor-pointer'
+                  : 'hover:text-slate-900 cursor-pointer'
+              }`}
+            >
+              Pratonton Kolum A–V
+            </button>
+          </nav>
+
+          <div className="flex items-center shrink-0">
+            {workbookData && summary && summary.totalFiles > 0 ? (
+              <button
+                type="button"
+                disabled={Boolean(zipProgress?.active)}
+                onClick={handleDownloadAllZip}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {zipProgress?.active
+                    ? `Menjana (${zipProgress.completed}/${zipProgress.total})...`
+                    : `Muat Turun ZIP (${summary.totalFiles} fail)`}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => hiddenFileInputRef.current?.click()}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FolderOpen className="h-4 w-4" aria-hidden="true" />
+                <span>Pilih Fail Excel</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main id="top" className="mx-auto max-w-[1280px] px-6 py-8 lg:px-8">
+        {!workbookData || !analysis || !summary ? (
+          <UploadStage
+            onFileSelected={handleLoadFile}
+            onLoadSample={handleLoadSample}
+            onDownloadSample={handleDownloadSample}
+            isLoading={isLoadingFile}
+            errorMessage={errorMessage}
+          />
+        ) : (
+          <div className="space-y-6">
+            {/* File Context & Reset Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-teal-700">
+                  <FileSpreadsheet className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="truncate font-display text-xl font-bold text-slate-900">
+                    {workbookData.fileName}
+                  </h1>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Helaian aktif: {analysis.sheetName} · Tajuk: Baris {config.headerRowNumber} · Kolum PIC: Kolum {activePicColumnLetter} · Had: {config.maxRecordsPerFile} rekod/fail
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => hiddenFileInputRef.current?.click()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Tukar Fail</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Set Semula</span>
+                </button>
+              </div>
+            </div>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+              >
+                {errorMessage}
+              </div>
+            )}
+
+            {summary.totalRecords === 0 && (
+              <div
+                role="alert"
+                className="flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>
+                  Tiada baris data ditemui selepas baris tajuk ({config.headerRowNumber}). Sila semak pilihan helaian atau nombor baris tajuk.
+                </span>
+              </div>
+            )}
+
+            {summary.blankPicRecords > 0 && (
+              <div className="flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>
+                  Terdapat <strong className="font-mono tabular-nums">{summary.blankPicRecords}</strong> rekod dengan Kolum {activePicColumnLetter} kosong. Rekod tersebut dikumpulkan di bawah <span className="font-mono font-medium">Tiada_PIC</span>.
+                </span>
+              </div>
+            )}
+
+            {/* 4-Column Summary Metric Strip */}
+            <div className="grid grid-cols-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500">Jumlah Rekod Data</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                  {summary.totalRecords.toLocaleString('ms-MY')}
+                </p>
+              </div>
+
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500">Bilangan PIC Unik</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                  {summary.totalPics.toLocaleString('ms-MY')}
+                </p>
+              </div>
+
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500">Fail Excel Dijana (.xlsx)</p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-teal-700">
+                  {summary.totalFiles.toLocaleString('ms-MY')}
+                </p>
+              </div>
+
+              <div className="px-5 py-4">
+                <p className="text-xs font-medium text-slate-500">
+                  PIC Melebihi {config.maxRecordsPerFile} Rekod
+                </p>
+                <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+                  {summary.picsOverLimit.toLocaleString('ms-MY')}
+                </p>
+              </div>
+            </div>
+
+            {/* Configuration Toolbar */}
+            <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="sheet-select"
+                    className="block text-xs font-medium text-slate-600"
+                  >
+                    Helaian (Sheet)
+                  </label>
+                  <select
+                    id="sheet-select"
+                    value={selectedSheet}
+                    onChange={(e) => setSelectedSheet(e.target.value)}
+                    className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                  >
+                    {workbookData.sheetNames.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pic-col-select"
+                    className="block text-xs font-medium text-slate-600"
+                  >
+                    Kolum Nama PIC (Asal: Kolum S)
+                  </label>
+                  <select
+                    id="pic-col-select"
+                    value={config.picColumnIndex}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        picColumnIndex: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
+                  >
+                    {COLUMN_LETTERS_A_TO_V.map((letter, idx) => (
+                      <option key={letter} value={idx}>
+                        Kolum {letter} — {analysis.columnHeaders[idx]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="max-records-input"
+                    className="block text-xs font-medium text-slate-600"
+                  >
+                    Had Rekod Setiap Fail
+                  </label>
+                  <input
+                    id="max-records-input"
+                    type="number"
+                    min={1}
+                    max={50000}
+                    value={config.maxRecordsPerFile}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      setConfig((prev) => ({
+                        ...prev,
+                        maxRecordsPerFile: Number.isNaN(val) || val < 1 ? 1 : val,
+                      }));
+                    }}
+                    className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm tabular-nums text-slate-900 focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="header-row-input"
+                    className="block text-xs font-medium text-slate-600"
+                  >
+                    Baris Tajuk (Header)
+                  </label>
+                  <input
+                    id="header-row-input"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={config.headerRowNumber}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      setConfig((prev) => ({
+                        ...prev,
+                        headerRowNumber: Number.isNaN(val) || val < 1 ? 1 : val,
+                      }));
+                    }}
+                    className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm tabular-nums text-slate-900 focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3.5">
+                <div className="flex flex-wrap items-center gap-6">
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="zip-structure-select"
+                      className="text-xs font-medium text-slate-600 whitespace-nowrap"
+                    >
+                      Susunan dalam ZIP:
+                    </label>
+                    <select
+                      id="zip-structure-select"
+                      value={config.zipStructureMode}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          zipStructureMode: e.target.value as ZipStructureMode,
+                        }))
+                      }
+                      className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="pic-zips">ZIP berasingan ikut nama PIC (cth: Ahmad_Faiz.zip)</option>
+                      <option value="pic-folders">Folder ikut nama PIC (cth: Ahmad_Faiz/*.xlsx)</option>
+                      <option value="flat">Semua fail .xlsx terus di root ZIP</option>
+                    </select>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.caseInsensitivePic}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          caseInsensitivePic: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Abaikan huruf besar/kecil pada nama PIC (cth: Ali = ALI)</span>
+                  </label>
+                </div>
+
+                <span className="font-mono text-xs text-slate-500">
+                  Julat: Kolum A–V · Format, warna, border &amp; lebar asal dikekalkan
+                </span>
+              </div>
+            </div>
+
+            {/* ZIP Progress Banner */}
+            {zipProgress?.active && (
+              <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-5 py-4">
+                <div className="flex items-center justify-between text-xs font-medium text-teal-900">
+                  <span>
+                    Menjana fail Excel ke dalam arkib ZIP: {zipProgress.currentFile}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {zipProgress.completed} / {zipProgress.total}
+                  </span>
+                </div>
+                <progress
+                  value={zipProgress.completed}
+                  max={Math.max(1, zipProgress.total)}
+                  className="mt-2 h-2 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-teal-100 [&::-webkit-progress-value]:bg-teal-700 [&::-moz-progress-bar]:bg-teal-700"
+                />
+              </div>
+            )}
+
+            {/* Segmented Tab & Filter Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('summary')}
+                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === 'summary'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Ringkasan PIC &amp; Pecahan Fail ({summary.totalPics})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('preview')}
+                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === 'preview'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Pratonton Jadual A–V
+                </button>
+              </div>
+
+              {activeTab === 'summary' && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari nama PIC..."
+                      aria-label="Cari nama PIC"
+                      className="min-h-[38px] w-56 rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode('all')}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        filterMode === 'all'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Semua
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode('over')}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        filterMode === 'over'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      &gt; {config.maxRecordsPerFile} Rekod
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode('within')}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        filterMode === 'within'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      &le; {config.maxRecordsPerFile} Rekod
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Active View Content */}
+            {activeTab === 'summary' ? (
+              <PicBreakdownTable
+                groups={filteredGroups}
+                analysis={analysis}
+                maxRecordsPerFile={config.maxRecordsPerFile}
+                onPreviewChunk={handlePreviewChunk}
+              />
+            ) : (
+              <DataPreviewTable
+                analysis={analysis}
+                groups={summary.groups}
+                selectedPicKey={selectedPicKey}
+                selectedChunkId={selectedChunkId}
+                picColumnIndex={config.picColumnIndex}
+                onSelectPic={setSelectedPicKey}
+                onSelectChunk={setSelectedChunkId}
+              />
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

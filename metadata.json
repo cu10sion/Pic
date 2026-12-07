@@ -1,0 +1,6 @@
+{
+  "name": "PecahExcel PIC",
+  "description": "Asingkan rekod Excel mengikut nama PIC dalam Kolum S, pecahkan melebihi 50 rekod setiap fail dengan mengekalkan Kolum A hingga V, dan muat turun sebagai satu fail ZIP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
