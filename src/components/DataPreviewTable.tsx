@@ -88,7 +88,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
             >
               {activeGroup.chunks.map((chunk) => (
                 <option key={chunk.id} value={chunk.id}>
-                  {chunk.fileName} ({chunk.recordCount} rekod)
+                  {chunk.fileName} ({chunk.recordCount} rekod · Bil {chunk.bilSummary})
                 </option>
               ))}
             </select>
@@ -97,7 +97,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
 
         <div className="flex items-center gap-3">
           <span className="font-mono text-xs tabular-nums text-slate-600">
-            Menunjukkan {activeChunk.recordCount} rekod · Kolum A–V
+            {activeChunk.recordCount} rekod · Bil {activeChunk.bilSummary}
           </span>
           <button
             type="button"
@@ -118,6 +118,9 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                 <th className="sticky left-0 z-20 w-12 border-r border-slate-200 bg-slate-100 px-2.5 py-1.5 text-center">
                   #
                 </th>
+                <th className="sticky left-12 z-20 w-20 border-r border-slate-300 bg-slate-100 px-2.5 py-1.5 text-center text-teal-800">
+                  Bil Asal
+                </th>
                 {COLUMN_LETTERS_A_TO_V.map((letter, idx) => (
                   <th
                     key={letter}
@@ -135,6 +138,9 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
               <tr className="border-b border-slate-300 bg-slate-50 text-xs font-semibold text-slate-900">
                 <th className="sticky left-0 z-20 border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-500">
                   Tajuk
+                </th>
+                <th className="sticky left-12 z-20 border-r border-slate-300 bg-slate-50 px-2.5 py-2.5 text-center font-mono text-[11px] text-teal-800">
+                  No. Bil
                 </th>
                 {analysis.columnHeaders.map((headerText, idx) => (
                   <th
@@ -154,6 +160,12 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                 <tr key={`${row.sourceRowNumber}-${idx}`} className="hover:bg-slate-50/80">
                   <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-2.5 py-2 text-center font-mono text-[11px] tabular-nums text-slate-400">
                     {idx + 1}
+                  </td>
+                  <td
+                    className="sticky left-12 z-10 border-r border-slate-300 bg-white px-2.5 py-2 text-center font-mono text-[11px] font-semibold tabular-nums text-teal-800"
+                    title={`Baris Excel asal: ${row.sourceRowNumber}`}
+                  >
+                    {row.sourceRecordNumber}
                   </td>
                   {COLUMN_LETTERS_A_TO_V.map((letter, colIdx) => {
                     const val = row.displayValues[colIdx] || '';

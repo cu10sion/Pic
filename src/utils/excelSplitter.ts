@@ -23,7 +23,8 @@ export interface RowHorizontalMerge {
 }
 
 export interface ParsedRow {
-  sourceRowNumber: number; // 1-based Excel row number
+  sourceRowNumber: number; // 1-based Excel row number (e.g. Baris 2)
+  sourceRecordNumber: number; // 1-based data record number (Bil 1, 2, 3...)
   height?: number;
   hidden?: boolean;
   outlineLevel?: number;
@@ -78,6 +79,9 @@ export interface SplitFileChunk {
   recordCount: number;
   startRecordIndex: number; // 1-based within PIC
   endRecordIndex: number; // 1-based within PIC
+  bilList: number[]; // Original data record numbers (Bil) in this file
+  bilSummary: string; // Compact range string e.g. "1–3, 5, 8–10"
+  excelRowSummary: string; // Compact Excel row numbers e.g. "2–4, 6, 9–11"
   rows: ParsedRow[];
 }
 
@@ -87,7 +91,22 @@ export interface PicGroup {
   safePicName: string;
   isBlankPic: boolean;
   totalRecords: number;
+  bilList: number[];
+  bilSummary: string;
+  excelRowSummary: string;
   chunks: SplitFileChunk[];
+}
+
+export interface BilAllocationEntry {
+  bilNumber: number;
+  excelRowNumber: number;
+  colAValue: string;
+  picDisplayName: string;
+  isBlankPic: boolean;
+  fileName: string;
+  partNumber: number;
+  totalParts: number;
+  recordInFile: number;
 }
 
 export interface SplitSummary {
@@ -97,6 +116,7 @@ export interface SplitSummary {
   picsOverLimit: number;
   blankPicRecords: number;
   groups: PicGroup[];
+  allocationLog: BilAllocationEntry[];
 }
 
 export interface SplitConfig {
@@ -105,6 +125,27 @@ export interface SplitConfig {
   maxRecordsPerFile: number; // default 50
   caseInsensitivePic: boolean;
   zipStructureMode: ZipStructureMode;
+  includeAllocationReport: boolean;
+}
+
+export function formatNumberRanges(numbers: number[]): string {
+  if (numbers.length === 0) return '-';
+  const sorted = [...numbers].sort((a, b) => a - b);
+  const ranges: string[] = [];
+  let start = sorted[0];
+  let end = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      ranges.push(start === end ? `${start}` : `${start}–${end}`);
+      start = sorted[i];
+      end = sorted[i];
+    }
+  }
+  ranges.push(start === end ? `${start}` : `${start}–${end}`);
+  return ranges.join(', ');
 }
 
 function deepClone<T>(value: T): T {
@@ -138,7 +179,6 @@ function cloneCellValueForExport(value: ExcelJS.CellValue): ExcelJS.CellValue {
 
   if (typeof value === 'object') {
     const obj = value as unknown as Record<string, unknown>;
-    // Formulas / shared formulas may reference shifted rows or missing master cells -> preserve evaluated result
     if ('formula' in obj || 'sharedFormula' in obj) {
       if (obj.result !== undefined) {
         return cloneCellValueForExport(obj.result as ExcelJS.CellValue);
@@ -240,7 +280,6 @@ export async function readExcelFile(file: File): Promise<WorkbookData> {
   if (ext === 'xlsx' || ext === 'xlsm') {
     await workbook.xlsx.load(buffer);
   } else {
-    // Fallback for legacy .xls, .xlsb, or .csv: convert via SheetJS then load into ExcelJS
     const legacyWb = XLSX.read(buffer, {
       type: 'array',
       cellDates: true,
@@ -283,7 +322,6 @@ export function analyzeSheet(
   const totalSheetRows = Math.max(ws.rowCount, ws.actualRowCount);
   const clampedHeaderRow = Math.max(1, Math.min(headerRowNumber, Math.max(1, totalSheetRows)));
 
-  // Collect merges inside Columns A..V (1..22)
   const rawMerges: string[] = Array.isArray((ws.model as { merges?: string[] }).merges)
     ? ((ws.model as { merges?: string[] }).merges as string[])
     : [];
@@ -305,7 +343,7 @@ export function analyzeSheet(
     }
   }
 
-  const readRow = (r: number): ParsedRow => {
+  const readRow = (r: number, recordNum: number): ParsedRow => {
     const row = ws.getRow(r);
     const cells: (CellSnapshot | null)[] = [];
     const displayValues: string[] = [];
@@ -329,6 +367,7 @@ export function analyzeSheet(
 
     return {
       sourceRowNumber: r,
+      sourceRecordNumber: recordNum,
       height: row.height,
       hidden: row.hidden,
       outlineLevel: row.outlineLevel,
@@ -340,7 +379,7 @@ export function analyzeSheet(
 
   const headerRows: ParsedRow[] = [];
   for (let r = 1; r <= clampedHeaderRow; r++) {
-    headerRows.push(readRow(r));
+    headerRows.push(readRow(r, 0));
   }
 
   const primaryHeaderRow = headerRows[headerRows.length - 1];
@@ -350,15 +389,16 @@ export function analyzeSheet(
   });
 
   const dataRows: ParsedRow[] = [];
+  let dataSeq = 1;
   for (let r = clampedHeaderRow + 1; r <= totalSheetRows; r++) {
-    const parsed = readRow(r);
+    const parsed = readRow(r, dataSeq);
     const hasContent = parsed.displayValues.some((v) => v.trim() !== '');
     if (hasContent) {
       dataRows.push(parsed);
+      dataSeq += 1;
     }
   }
 
-  // Snapshot columns A..V (1..22) preserving original widths & column-level styles
   const columns: ColumnSnapshot[] = COLUMN_LETTERS_A_TO_V.map((_, idx) => {
     const col = ws.getColumn(idx + 1);
     const fallbackWidth = Math.max(12, Math.min(40, (columnHeaders[idx] || '').length + 4));
@@ -436,6 +476,7 @@ export function groupAndSplitRecords(
 
   const usedSafeNames = new Map<string, number>();
   const rawGroups = Array.from(groupMap.values());
+  const allocationLog: BilAllocationEntry[] = [];
 
   const groups: PicGroup[] = rawGroups.map((grp) => {
     const baseSafe = grp.isBlankPic ? 'Tiada_PIC' : sanitizeFileNamePart(grp.picDisplayName);
@@ -458,6 +499,25 @@ export function groupAndSplitRecords(
           ? `${uniqueSafeName}.xlsx`
           : `${uniqueSafeName}_Fail_${partLabel}.xlsx`;
 
+      const sliceRows = grp.rows.slice(start, end);
+      const bilList = sliceRows.map((r) => r.sourceRecordNumber);
+      const excelRowList = sliceRows.map((r) => r.sourceRowNumber);
+
+      for (let i = 0; i < sliceRows.length; i++) {
+        const row = sliceRows[i];
+        allocationLog.push({
+          bilNumber: row.sourceRecordNumber,
+          excelRowNumber: row.sourceRowNumber,
+          colAValue: row.displayValues[0] || '',
+          picDisplayName: grp.picDisplayName,
+          isBlankPic: grp.isBlankPic,
+          fileName,
+          partNumber,
+          totalParts,
+          recordInFile: i + 1,
+        });
+      }
+
       chunks.push({
         id: `${grp.key}__part_${partNumber}`,
         picDisplayName: grp.picDisplayName,
@@ -474,9 +534,15 @@ export function groupAndSplitRecords(
         recordCount: end - start,
         startRecordIndex: start + 1,
         endRecordIndex: end,
-        rows: grp.rows.slice(start, end),
+        bilList,
+        bilSummary: formatNumberRanges(bilList),
+        excelRowSummary: formatNumberRanges(excelRowList),
+        rows: sliceRows,
       });
     }
+
+    const groupBilList = grp.rows.map((r) => r.sourceRecordNumber);
+    const groupExcelRows = grp.rows.map((r) => r.sourceRowNumber);
 
     return {
       key: grp.key,
@@ -484,6 +550,9 @@ export function groupAndSplitRecords(
       safePicName: uniqueSafeName,
       isBlankPic: grp.isBlankPic,
       totalRecords,
+      bilList: groupBilList,
+      bilSummary: formatNumberRanges(groupBilList),
+      excelRowSummary: formatNumberRanges(groupExcelRows),
       chunks,
     };
   });
@@ -492,6 +561,8 @@ export function groupAndSplitRecords(
     if (a.isBlankPic !== b.isBlankPic) return a.isBlankPic ? 1 : -1;
     return a.picDisplayName.localeCompare(b.picDisplayName, 'ms', { sensitivity: 'base' });
   });
+
+  allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
 
   const totalFiles = groups.reduce((sum, g) => sum + g.chunks.length, 0);
   const picsOverLimit = groups.filter((g) => g.totalRecords > maxPerFile).length;
@@ -503,6 +574,7 @@ export function groupAndSplitRecords(
     picsOverLimit,
     blankPicRecords,
     groups,
+    allocationLog,
   };
 }
 
@@ -525,7 +597,6 @@ export async function buildSplitWorkbookBytes(
     headerFooter: deepClone(analysis.headerFooter),
   });
 
-  // Apply original column widths & column styles for Columns A..V
   for (let c = 1; c <= COLUMN_COUNT_A_TO_V; c++) {
     const colSnap = analysis.columns[c - 1];
     const outCol = outWs.getColumn(c);
@@ -585,6 +656,141 @@ export async function buildSplitWorkbookBytes(
   return new Uint8Array(buffer as ArrayBuffer);
 }
 
+export async function buildAllocationReportBytes(
+  analysis: SheetAnalysis,
+  summary: SplitSummary
+): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+
+  // Sheet 1: Ringkasan Agihan Mengikut PIC & Pecahan Fail
+  const wsSummary = wb.addWorksheet('Ringkasan_Bil_PIC', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  wsSummary.columns = [
+    { width: 26 },
+    { width: 14 },
+    { width: 14 },
+    { width: 32 },
+    { width: 14 },
+    { width: 48 },
+    { width: 38 },
+  ];
+
+  const summaryHeader = wsSummary.addRow([
+    'Nama PIC',
+    'Jumlah Rekod',
+    'Bilangan Fail',
+    'Nama Fail Excel',
+    'Rekod Dalam Fail',
+    'No. Bil Data Asal (Julat)',
+    'Senarai Penuh No. Bil Asal',
+  ]);
+  summaryHeader.height = 24;
+  summaryHeader.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  for (const group of summary.groups) {
+    for (const chunk of group.chunks) {
+      const row = wsSummary.addRow([
+        group.picDisplayName,
+        group.totalRecords,
+        group.chunks.length,
+        chunk.fileName,
+        chunk.recordCount,
+        chunk.bilSummary,
+        chunk.bilList.join(', '),
+      ]);
+      row.eachCell((cell, colNum) => {
+        cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+        cell.border = {
+          top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        };
+        cell.alignment = {
+          vertical: 'top',
+          horizontal: colNum === 2 || colNum === 3 || colNum === 5 ? 'right' : 'left',
+          wrapText: true,
+        };
+      });
+    }
+  }
+
+  // Sheet 2: Log Terperinci Setiap No. Bil Data Asal
+  const wsLog = wb.addWorksheet('Log_Terperinci_Bil', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  wsLog.columns = [
+    { width: 14 },
+    { width: 16 },
+    { width: 24 },
+    { width: 26 },
+    { width: 32 },
+    { width: 18 },
+  ];
+
+  const colAHeader = analysis.columnHeaders[0] || 'Kolum A';
+  const logHeader = wsLog.addRow([
+    'Bil Data Asal',
+    'Baris Excel Asal',
+    `Kolum A (${colAHeader})`,
+    'Nama PIC',
+    'Fail Excel Diterima',
+    'Susunan Dalam Fail',
+  ]);
+  logHeader.height = 24;
+  logHeader.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  for (const entry of summary.allocationLog) {
+    const row = wsLog.addRow([
+      entry.bilNumber,
+      entry.excelRowNumber,
+      entry.colAValue || '-',
+      entry.picDisplayName,
+      entry.fileName,
+      entry.recordInFile,
+    ]);
+    row.eachCell((cell, colNum) => {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: colNum === 1 || colNum === 2 || colNum === 6 ? 'center' : 'left',
+      };
+    });
+  }
+
+  const buffer = await wb.xlsx.writeBuffer();
+  return new Uint8Array(buffer as ArrayBuffer);
+}
+
 export async function generatePicZipBlob(
   analysis: SheetAnalysis,
   group: PicGroup
@@ -605,11 +811,21 @@ export async function generateAllZipBlob(
   analysis: SheetAnalysis,
   summary: SplitSummary,
   zipStructureMode: ZipStructureMode,
+  includeAllocationReport: boolean,
   onProgress?: (completed: number, total: number, currentFile: string) => void
 ): Promise<Blob> {
   const masterZip = new JSZip();
-  const total = summary.totalFiles;
+  const total = summary.totalFiles + (includeAllocationReport ? 1 : 0);
   let completed = 0;
+
+  if (includeAllocationReport) {
+    const reportBytes = await buildAllocationReportBytes(analysis, summary);
+    masterZip.file('00_Rekod_Agihan_Bil_PIC.xlsx', reportBytes);
+    completed += 1;
+    if (onProgress) {
+      onProgress(completed, total, '00_Rekod_Agihan_Bil_PIC.xlsx');
+    }
+  }
 
   if (zipStructureMode === 'pic-zips') {
     for (const group of summary.groups) {
@@ -642,9 +858,10 @@ export async function generateAllZipBlob(
           ? `${chunk.safePicName}/${chunk.fileName}`
           : chunk.fileName;
       masterZip.file(zipPath, bytes);
+      completed += 1;
 
       if (onProgress) {
-        onProgress(i + 1, total, chunk.fileName);
+        onProgress(completed, total, chunk.fileName);
       }
 
       if ((i + 1) % 6 === 0) {

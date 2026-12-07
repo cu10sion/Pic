@@ -15,6 +15,7 @@ import {
   WorkbookData,
   ZipStructureMode,
   analyzeSheet,
+  buildAllocationReportBytes,
   generateAllZipBlob,
   groupAndSplitRecords,
   readExcelFile,
@@ -24,8 +25,9 @@ import { createSampleWorkbookFile } from './utils/sampleExcel';
 import { UploadStage } from './components/UploadStage';
 import { PicBreakdownTable } from './components/PicBreakdownTable';
 import { DataPreviewTable } from './components/DataPreviewTable';
+import { BilLogView } from './components/BilLogView';
 
-type WorkspaceTab = 'summary' | 'preview';
+type WorkspaceTab = 'summary' | 'bil-log' | 'preview';
 type PicFilterMode = 'all' | 'over' | 'within';
 
 export default function App() {
@@ -39,6 +41,7 @@ export default function App() {
     maxRecordsPerFile: DEFAULT_MAX_RECORDS_PER_FILE, // 50 rekod
     caseInsensitivePic: false,
     zipStructureMode: 'pic-zips',
+    includeAllocationReport: true,
   });
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('summary');
@@ -144,7 +147,7 @@ export default function App() {
     setZipProgress({
       active: true,
       completed: 0,
-      total: summary.totalFiles,
+      total: summary.totalFiles + (config.includeAllocationReport ? 1 : 0),
       currentFile: '',
     });
 
@@ -153,6 +156,7 @@ export default function App() {
         analysis,
         summary,
         config.zipStructureMode,
+        config.includeAllocationReport,
         (completed, total, currentFile) => {
           setZipProgress({
             active: true,
@@ -237,6 +241,20 @@ export default function App() {
             <button
               type="button"
               disabled={!workbookData}
+              onClick={() => setActiveTab('bil-log')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                !workbookData
+                  ? 'cursor-not-allowed text-slate-300'
+                  : activeTab === 'bil-log'
+                  ? 'text-slate-900 underline decoration-teal-600 decoration-2 underline-offset-8 cursor-pointer'
+                  : 'hover:text-slate-900 cursor-pointer'
+              }`}
+            >
+              Rekod Bil PIC
+            </button>
+            <button
+              type="button"
+              disabled={!workbookData}
               onClick={() => setActiveTab('preview')}
               className={`transition-colors whitespace-nowrap shrink-0 ${
                 !workbookData
@@ -307,6 +325,21 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const bytes = await buildAllocationReportBytes(analysis, summary);
+                    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+                      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    });
+                    const baseName = workbookData.fileName.replace(/\.[^/.]+$/, '');
+                    triggerDownloadBlob(blob, `${baseName}_Rekod_Bil_PIC.xlsx`);
+                  }}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100/70 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Rekod Bil PIC (.xlsx)</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => hiddenFileInputRef.current?.click()}
@@ -526,7 +559,22 @@ export default function App() {
                       }
                       className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                     />
-                    <span>Abaikan huruf besar/kecil pada nama PIC (cth: Ali = ALI)</span>
+                    <span>Abaikan huruf besar/kecil pada nama PIC</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.includeAllocationReport}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          includeAllocationReport: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Sertakan fail Rekod Bil PIC dalam ZIP</span>
                   </label>
                 </div>
 
@@ -568,6 +616,17 @@ export default function App() {
                   }`}
                 >
                   Ringkasan PIC &amp; Pecahan Fail ({summary.totalPics})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('bil-log')}
+                  className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === 'bil-log'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Rekod Bil Setiap PIC
                 </button>
                 <button
                   type="button"
@@ -644,6 +703,13 @@ export default function App() {
                 groups={filteredGroups}
                 analysis={analysis}
                 maxRecordsPerFile={config.maxRecordsPerFile}
+                onPreviewChunk={handlePreviewChunk}
+              />
+            ) : activeTab === 'bil-log' ? (
+              <BilLogView
+                analysis={analysis}
+                summary={summary}
+                sourceFileName={workbookData.fileName}
                 onPreviewChunk={handlePreviewChunk}
               />
             ) : (

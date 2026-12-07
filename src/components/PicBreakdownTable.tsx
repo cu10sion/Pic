@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Eye, Archive } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Eye,
+  Archive,
+  Copy,
+  Check,
+} from 'lucide-react';
 import {
   PicGroup,
   SheetAnalysis,
@@ -24,7 +32,6 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
-    // Auto-expand the first multi-part PIC so the 50-record split breakdown is immediately visible
     const firstMulti = groups.find((g) => g.chunks.length > 1);
     if (firstMulti) {
       initial[firstMulti.key] = true;
@@ -32,8 +39,22 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
     return initial;
   });
 
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const toggleExpand = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleCopyBil = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => {
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard blocked in restricted context
+    }
   };
 
   const handleDownloadSingleChunk = async (chunk: SplitFileChunk) => {
@@ -70,7 +91,8 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
               <th className="py-3 px-3">Nama PIC</th>
               <th className="py-3 px-3 text-right">Jumlah Rekod</th>
               <th className="py-3 px-3 text-right">Bilangan Fail</th>
-              <th className="py-3 px-3">Pecahan Rekod Setiap Fail</th>
+              <th className="py-3 px-3">Bil Data Asal Diterima</th>
+              <th className="py-3 px-3">Pecahan Fail</th>
               <th className="py-3 pl-3 pr-4 text-right">Tindakan</th>
             </tr>
           </thead>
@@ -94,7 +116,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                         type="button"
                         onClick={() => toggleExpand(group.key)}
                         aria-expanded={isExpanded}
-                        aria-label={`Lihat senarai fail untuk ${group.picDisplayName}`}
+                        aria-label={`Lihat senarai fail dan bil untuk ${group.picDisplayName}`}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
                       >
                         {isExpanded ? (
@@ -106,7 +128,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                     </td>
 
                     <td className="py-2.5 px-3 align-middle">
-                      <div className="flex items-baseline gap-2">
+                      <div className="flex flex-col">
                         <span
                           className={`font-medium ${
                             group.isBlankPic ? 'text-amber-800 italic' : 'text-slate-900'
@@ -128,6 +150,17 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
 
                     <td className="py-2.5 px-3 text-right align-middle font-mono tabular-nums text-slate-700">
                       {group.chunks.length}
+                    </td>
+
+                    <td className="py-2.5 px-3 align-middle">
+                      <div className="max-w-[260px]">
+                        <p
+                          className="truncate font-mono text-xs tabular-nums text-slate-800"
+                          title={`Bil: ${group.bilSummary}`}
+                        >
+                          Bil {group.bilSummary}
+                        </p>
+                      </div>
                     </td>
 
                     <td className="py-2.5 px-3 align-middle font-mono text-xs tabular-nums text-slate-600">
@@ -160,32 +193,70 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
 
                   {isExpanded && (
                     <tr className="bg-slate-50/70">
-                      <td colSpan={6} className="px-4 py-3 pl-14">
+                      <td colSpan={7} className="px-4 py-3 pl-14">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-semibold text-slate-800">
+                              Semua Bil Data Asal ({group.totalRecords} rekod):{' '}
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-700 break-words">
+                              {group.bilList.join(', ')}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyBil(
+                                `grp-${group.key}`,
+                                `${group.picDisplayName} (${group.totalRecords} rekod) - Bil: ${group.bilList.join(', ')}`
+                              )
+                            }
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {copiedId === `grp-${group.key}` ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                                <span className="text-teal-800">Disalin</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Salin Senarai Bil</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
                         <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
                           {group.chunks.map((chunk) => (
                             <div
                               key={chunk.id}
                               className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
                             >
-                              <div className="flex flex-wrap items-center gap-3">
-                                <span className="font-mono font-medium text-slate-900">
-                                  {chunk.fileName}
-                                </span>
-                                <span className="text-slate-400" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="font-mono tabular-nums text-slate-600">
-                                  Fail {chunk.partNumber} daripada {chunk.totalParts}
-                                </span>
-                                <span className="text-slate-400" aria-hidden="true">
-                                  ·
-                                </span>
-                                <span className="font-mono tabular-nums text-slate-700">
-                                  {chunk.recordCount} rekod (Rekod {chunk.startRecordIndex}–{chunk.endRecordIndex})
-                                </span>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <span className="font-mono font-medium text-slate-900">
+                                    {chunk.fileName}
+                                  </span>
+                                  <span className="text-slate-400" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="font-mono tabular-nums text-slate-600">
+                                    Fail {chunk.partNumber}/{chunk.totalParts}
+                                  </span>
+                                  <span className="text-slate-400" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="font-mono tabular-nums text-slate-700">
+                                    {chunk.recordCount} rekod
+                                  </span>
+                                </div>
+                                <p className="font-mono text-[11px] tabular-nums text-slate-600 break-words">
+                                  Bil Data Asal: {chunk.bilList.join(', ')}
+                                </p>
                               </div>
 
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => onPreviewChunk(group.key, chunk.id)}
