@@ -13,6 +13,7 @@ export const COLUMN_LETTERS_A_TO_V = Array.from({ length: COLUMN_COUNT_A_TO_V },
 export type ZipStructureMode = 'pic-zips' | 'pic-folders' | 'flat';
 export type SplitStrategyMode = 'by-pic-column' | 'equal-individuals' | 'sequential-batches';
 export type EqualDistributionMethod = 'blocks-of-50' | 'equal-records';
+export type FileNamingMode = 'sequential-prefix' | 'prefix-with-pic' | 'pic-default';
 
 export interface CellSnapshot {
   value: ExcelJS.CellValue;
@@ -133,6 +134,8 @@ export interface SplitConfig {
   individualNamesText: string;
   equalDistributionMethod: EqualDistributionMethod;
   writeAssignedNameToPicColumn: boolean;
+  fileNamingMode: FileNamingMode;
+  fileLabelPrefix: string;
 }
 
 export function parseIndividualNames(text: string): string[] {
@@ -592,6 +595,7 @@ export function groupAndSplitRecords(
         ]
       : [];
 
+    applyGlobalFileNaming(groups, allocationLog, config);
     allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
     return {
       totalRecords,
@@ -691,6 +695,7 @@ export function groupAndSplitRecords(
       );
     }
 
+    applyGlobalFileNaming(groups, allocationLog, config);
     allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
     const totalFiles = groups.reduce((sum, g) => sum + g.chunks.length, 0);
     const picsOverLimit = groups.filter((g) => g.totalRecords > maxPerFile).length;
@@ -775,6 +780,7 @@ export function groupAndSplitRecords(
     return a.picDisplayName.localeCompare(b.picDisplayName, 'ms', { sensitivity: 'base' });
   });
 
+  applyGlobalFileNaming(groups, allocationLog, config);
   allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
 
   const totalFiles = groups.reduce((sum, g) => sum + g.chunks.length, 0);
@@ -789,6 +795,52 @@ export function groupAndSplitRecords(
     groups,
     allocationLog,
   };
+}
+
+function applyGlobalFileNaming(
+  groups: PicGroup[],
+  allocationLog: BilAllocationEntry[],
+  config: SplitConfig
+): void {
+  const mode = config.fileNamingMode || 'sequential-prefix';
+  if (mode === 'pic-default') return;
+
+  const cleanPrefix =
+    (config.fileLabelPrefix || 'KPPU')
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+      .trim() || 'KPPU';
+
+  const bilToFileName = new Map<number, string>();
+  let globalSeq = 1;
+
+  for (const group of groups) {
+    for (const chunk of group.chunks) {
+      const nextName =
+        mode === 'prefix-with-pic' && group.key !== '__ALL_DATA__'
+          ? `${cleanPrefix}${globalSeq}_${chunk.safePicName}.xlsx`
+          : `${cleanPrefix}${globalSeq}.xlsx`;
+
+      chunk.fileName = nextName;
+      chunk.folderPath =
+        config.zipStructureMode === 'pic-zips' && group.key !== '__ALL_DATA__'
+          ? `${chunk.safePicName}.zip/${nextName}`
+          : config.zipStructureMode === 'pic-folders' && group.key !== '__ALL_DATA__'
+          ? `${chunk.safePicName}/${nextName}`
+          : nextName;
+
+      for (const bil of chunk.bilList) {
+        bilToFileName.set(bil, nextName);
+      }
+      globalSeq += 1;
+    }
+  }
+
+  for (const entry of allocationLog) {
+    const updated = bilToFileName.get(entry.bilNumber);
+    if (updated) {
+      entry.fileName = updated;
+    }
+  }
 }
 
 export async function buildSplitWorkbookBytes(
@@ -1059,7 +1111,10 @@ export async function generateAllZipBlob(
     }
   }
 
-  if (zipStructureMode === 'pic-zips') {
+  const isSingleAllDataGroup =
+    summary.groups.length === 1 && summary.groups[0].key === '__ALL_DATA__';
+
+  if (zipStructureMode === 'pic-zips' && !isSingleAllDataGroup) {
     for (const group of summary.groups) {
       const picZip = new JSZip();
       for (const chunk of group.chunks) {
@@ -1086,7 +1141,7 @@ export async function generateAllZipBlob(
       const chunk = allChunks[i];
       const bytes = await buildSplitWorkbookBytes(analysis, chunk);
       const zipPath =
-        zipStructureMode === 'pic-folders'
+        zipStructureMode === 'pic-folders' && !isSingleAllDataGroup
           ? `${chunk.safePicName}/${chunk.fileName}`
           : chunk.fileName;
       masterZip.file(zipPath, bytes);

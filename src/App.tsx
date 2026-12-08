@@ -12,6 +12,7 @@ import {
   DEFAULT_MAX_RECORDS_PER_FILE,
   DEFAULT_PIC_COLUMN_INDEX,
   EqualDistributionMethod,
+  FileNamingMode,
   SplitConfig,
   SplitStrategyMode,
   WorkbookData,
@@ -50,6 +51,8 @@ export default function App() {
     individualNamesText: '',
     equalDistributionMethod: 'blocks-of-50',
     writeAssignedNameToPicColumn: true,
+    fileNamingMode: 'sequential-prefix',
+    fileLabelPrefix: 'KPPU',
   });
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('summary');
@@ -732,7 +735,62 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3.5">
-                <div className="flex flex-wrap items-center gap-6">
+                <div className="flex flex-wrap items-center gap-5">
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="file-naming-select"
+                      className="text-xs font-medium text-slate-600 whitespace-nowrap"
+                    >
+                      Label Fail Output:
+                    </label>
+                    <select
+                      id="file-naming-select"
+                      value={config.fileNamingMode}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          fileNamingMode: e.target.value as FileNamingMode,
+                        }))
+                      }
+                      className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                    >
+                      <option value="sequential-prefix">
+                        {config.fileLabelPrefix || 'KPPU'}1 hingga {config.fileLabelPrefix || 'KPPU'}
+                        {Math.max(1, summary.totalFiles)}
+                      </option>
+                      <option value="prefix-with-pic">
+                        {config.fileLabelPrefix || 'KPPU'}1_NamaPIC.xlsx
+                      </option>
+                      <option value="pic-default">
+                        NamaPIC_Fail_1.xlsx (Asal)
+                      </option>
+                    </select>
+                  </div>
+
+                  {config.fileNamingMode !== 'pic-default' && (
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="file-prefix-input"
+                        className="text-xs font-medium text-slate-600 whitespace-nowrap"
+                      >
+                        Awalan:
+                      </label>
+                      <input
+                        id="file-prefix-input"
+                        type="text"
+                        value={config.fileLabelPrefix}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            fileLabelPrefix: e.target.value,
+                          }))
+                        }
+                        placeholder="KPPU"
+                        className="min-h-[34px] w-24 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-2">
                     <label
                       htmlFor="zip-structure-select"
