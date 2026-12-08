@@ -11,9 +11,27 @@ export const COLUMN_LETTERS_A_TO_V = Array.from({ length: COLUMN_COUNT_A_TO_V },
 );
 
 export type ZipStructureMode = 'pic-zips' | 'pic-folders' | 'flat';
-export type SplitStrategyMode = 'by-pic-column' | 'equal-individuals' | 'sequential-batches';
+export type SplitStrategyMode =
+  | 'pendaftar-grouping'
+  | 'by-pic-column'
+  | 'equal-individuals'
+  | 'sequential-batches';
 export type EqualDistributionMethod = 'blocks-of-50' | 'equal-records';
 export type FileNamingMode = 'sequential-prefix' | 'prefix-with-pic' | 'pic-default';
+
+export interface PendaftarRule {
+  id: string;
+  pendaftarName: string;
+  memberNamesText: string;
+}
+
+export const DEFAULT_PENDAFTAR_RULES: PendaftarRule[] = [
+  { id: 'don', pendaftarName: 'Don', memberNamesText: 'Ashwina, Rafidah' },
+  { id: 'nawal', pendaftarName: 'Nawal', memberNamesText: 'Zihan, Nasir' },
+  { id: 'zarif', pendaftarName: 'Zarif', memberNamesText: 'Atiqah, Haslyn' },
+];
+
+export const DEFAULT_PENDAFTAR_SPLIT_NAMES = 'Liza';
 
 export interface CellSnapshot {
   value: ExcelJS.CellValue;
@@ -98,6 +116,7 @@ export interface PicGroup {
   bilList: number[];
   bilSummary: string;
   excelRowSummary: string;
+  breakdownNote?: string;
   chunks: SplitFileChunk[];
 }
 
@@ -126,15 +145,24 @@ export interface SplitSummary {
 export const COL_INDEX_M = 12; // 0-based Column M (1-based: 13)
 export const COL_INDEX_N = 13; // 0-based Column N (1-based: 14)
 export const COL_INDEX_O = 14; // 0-based Column O (1-based: 15)
+export const COL_INDEX_P = 15; // 0-based Column P (1-based: 16)
+export const COL_INDEX_S = 18; // 0-based Column S (1-based: 19)
+export const COL_INDEX_V = 21; // 0-based Column V (1-based: 22)
 
 export interface RowTransformOptions {
   stripLeadingZerosColM: boolean;
   extractSeksyenColNToO: boolean;
+  standardizeMPColumns: boolean;
+  mpFontName: string;
+  mpFontSize: number;
 }
 
 export const DEFAULT_ROW_TRANSFORM_OPTIONS: RowTransformOptions = {
   stripLeadingZerosColM: true,
   extractSeksyenColNToO: true,
+  standardizeMPColumns: true,
+  mpFontName: 'Calibri',
+  mpFontSize: 11,
 };
 
 export interface SplitConfig {
@@ -148,10 +176,17 @@ export interface SplitConfig {
   individualNamesText: string;
   equalDistributionMethod: EqualDistributionMethod;
   writeAssignedNameToPicColumn: boolean;
+  pendaftarRules: PendaftarRule[];
+  pendaftarSplitNamesText: string;
+  pendaftarTargetColumnIndex: number; // default 21 (Column V)
+  writePendaftarToTargetColumn: boolean;
   fileNamingMode: FileNamingMode;
   fileLabelPrefix: string;
   stripLeadingZerosColM: boolean;
   extractSeksyenColNToO: boolean;
+  standardizeMPColumns: boolean;
+  mpFontName: string;
+  mpFontSize: number;
 }
 
 export function transformColumnMDisplay(rawDisplay: string): string {
@@ -169,22 +204,23 @@ function isZeroPaddedNumFmt(numFmt?: string): boolean {
 export function transformColumnsNAndO(
   rawColN: string,
   rawColO: string
-): { newN: string; newO: string; extracted: boolean } {
+): { newN: string; newO: string; cleanedN: boolean; filledO: boolean } {
   if (!rawColN || !rawColN.trim()) {
-    return { newN: rawColN, newO: rawColO, extracted: false };
+    return { newN: rawColN, newO: rawColO, cleanedN: false, filledO: false };
   }
 
   const seksyenRegex = /\bseksyen(?:\s*[-:]?\s*[a-z0-9]+(?:\/[a-z0-9]+)?)?/i;
   const match = seksyenRegex.exec(rawColN);
   if (!match) {
-    return { newN: rawColN, newO: rawColO, extracted: false };
+    return { newN: rawColN, newO: rawColO, cleanedN: false, filledO: false };
   }
 
   const matchedText = match[0]
-    .replace(/^seksyen/i, 'Seksyen')
+    .replace(/^seksyen/i, 'SEKSYEN')
     .replace(/\s*[-:]\s*/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .toUpperCase();
 
   const before = rawColN.slice(0, match.index);
   const after = rawColN.slice(match.index + match[0].length);
@@ -205,10 +241,14 @@ export function transformColumnsNAndO(
     newN = left || right;
   }
 
+  const colOTrimmed = (rawColO || '').trim();
+  const colOAlreadyFilled = colOTrimmed !== '' && colOTrimmed !== '-';
+
   return {
     newN,
-    newO: matchedText,
-    extracted: true,
+    newO: colOAlreadyFilled ? rawColO : matchedText,
+    cleanedN: true,
+    filledO: !colOAlreadyFilled,
   };
 }
 
@@ -235,9 +275,19 @@ export function getTransformedRowDisplayValues(
 
   if (options.extractSeksyenColNToO) {
     const res = transformColumnsNAndO(values[COL_INDEX_N] || '', values[COL_INDEX_O] || '');
-    if (res.extracted) {
+    if (res.cleanedN) {
       values[COL_INDEX_N] = res.newN;
+    }
+    if (res.filledO) {
       values[COL_INDEX_O] = res.newO;
+    }
+  }
+
+  if (options.standardizeMPColumns) {
+    for (let idx = COL_INDEX_M; idx <= COL_INDEX_P; idx++) {
+      if (values[idx]) {
+        values[idx] = values[idx].toUpperCase();
+      }
     }
   }
 
@@ -679,6 +729,40 @@ function buildGroupFromSlices(
   };
 }
 
+function matchPicNameList(rawPic: string, candidateNames: string[]): boolean {
+  const trimmed = rawPic.trim();
+  if (!trimmed || candidateNames.length === 0) return false;
+  const lower = trimmed.toLowerCase();
+
+  for (const cand of candidateNames) {
+    const candClean = cand.trim().toLowerCase();
+    if (!candClean) continue;
+    if (lower === candClean) return true;
+    const escaped = candClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rx = new RegExp(`\\b${escaped}\\b`, 'i');
+    if (rx.test(trimmed)) return true;
+  }
+  return false;
+}
+
+export function sheetHasPendaftarMembers(
+  analysis: SheetAnalysis,
+  picColumnIndex: number,
+  rules: PendaftarRule[],
+  splitNamesText: string
+): boolean {
+  const allNames = [
+    ...rules.flatMap((r) => parseIndividualNames(r.memberNamesText)),
+    ...parseIndividualNames(splitNamesText),
+  ];
+  if (allNames.length === 0) return false;
+  for (const row of analysis.dataRows) {
+    const rawVal = row.displayValues[picColumnIndex] || '';
+    if (matchPicNameList(rawVal, allNames)) return true;
+  }
+  return false;
+}
+
 export function groupAndSplitRecords(
   analysis: SheetAnalysis,
   config: SplitConfig
@@ -686,6 +770,185 @@ export function groupAndSplitRecords(
   const maxPerFile = Math.max(1, Math.floor(config.maxRecordsPerFile || DEFAULT_MAX_RECORDS_PER_FILE));
   const picCol = Math.max(0, Math.min(COLUMN_COUNT_A_TO_V - 1, config.picColumnIndex));
   const allocationLog: BilAllocationEntry[] = [];
+
+  if (config.splitStrategy === 'pendaftar-grouping') {
+    const activeRules = (config.pendaftarRules || []).filter(
+      (r) => r.pendaftarName.trim() !== ''
+    );
+    const parsedBuckets = activeRules.map((rule) => ({
+      id: rule.id,
+      pendaftarName: rule.pendaftarName.trim(),
+      members: parseIndividualNames(rule.memberNamesText),
+      directRows: [] as ParsedRow[],
+      directCounts: new Map<string, number>(),
+      sharedRows: [] as ParsedRow[],
+    }));
+
+    const splitPoolNames = parseIndividualNames(config.pendaftarSplitNamesText || '');
+    const splitPoolRows: ParsedRow[] = [];
+    const splitSourceCounts = new Map<string, number>();
+
+    const unmappedMap = new Map<
+      string,
+      { key: string; picDisplayName: string; isBlankPic: boolean; rows: ParsedRow[] }
+    >();
+    let blankPicRecords = 0;
+
+    for (const row of analysis.dataRows) {
+      const rawValue = (row.displayValues[picCol] || '').trim();
+      if (rawValue && matchPicNameList(rawValue, splitPoolNames)) {
+        splitPoolRows.push(row);
+        splitSourceCounts.set(rawValue, (splitSourceCounts.get(rawValue) || 0) + 1);
+        continue;
+      }
+
+      let matchedBucket: (typeof parsedBuckets)[number] | undefined;
+      if (rawValue) {
+        matchedBucket = parsedBuckets.find((b) => matchPicNameList(rawValue, b.members));
+      }
+
+      if (matchedBucket) {
+        matchedBucket.directRows.push(row);
+        matchedBucket.directCounts.set(
+          rawValue,
+          (matchedBucket.directCounts.get(rawValue) || 0) + 1
+        );
+        continue;
+      }
+
+      const isBlank = rawValue === '';
+      if (isBlank) blankPicRecords += 1;
+      const displayName = isBlank ? '(Tiada PIC)' : rawValue;
+      const key = isBlank
+        ? '__BLANK_PIC__'
+        : config.caseInsensitivePic
+        ? rawValue.toLowerCase()
+        : rawValue;
+
+      const existing = unmappedMap.get(key);
+      if (existing) {
+        existing.rows.push(row);
+      } else {
+        unmappedMap.set(key, {
+          key,
+          picDisplayName: displayName,
+          isBlankPic: isBlank,
+          rows: [row],
+        });
+      }
+    }
+
+    // Divide splitPoolRows (e.g. Liza) evenly across all Pendaftar buckets
+    const bucketCount = parsedBuckets.length;
+    if (bucketCount > 0 && splitPoolRows.length > 0) {
+      const baseTake = Math.floor(splitPoolRows.length / bucketCount);
+      const extraTake = splitPoolRows.length % bucketCount;
+      let cursor = 0;
+      for (let i = 0; i < bucketCount; i++) {
+        const take = baseTake + (i < extraTake ? 1 : 0);
+        if (take > 0) {
+          parsedBuckets[i].sharedRows = splitPoolRows.slice(cursor, cursor + take);
+          cursor += take;
+        }
+      }
+    }
+
+    const usedSafeNames = new Map<string, number>();
+    const targetWriteCol = config.writePendaftarToTargetColumn
+      ? Math.max(0, Math.min(COLUMN_COUNT_A_TO_V - 1, config.pendaftarTargetColumnIndex))
+      : undefined;
+
+    const groups: PicGroup[] = [];
+
+    for (let i = 0; i < parsedBuckets.length; i++) {
+      const bucket = parsedBuckets[i];
+      const combinedRows = [...bucket.directRows, ...bucket.sharedRows].sort(
+        (a, b) => a.sourceRecordNumber - b.sourceRecordNumber
+      );
+      if (combinedRows.length === 0) continue;
+
+      const baseSafe = sanitizeFileNamePart(bucket.pendaftarName);
+      const seenCount = usedSafeNames.get(baseSafe.toLowerCase()) || 0;
+      usedSafeNames.set(baseSafe.toLowerCase(), seenCount + 1);
+      const uniqueSafeName = seenCount === 0 ? baseSafe : `${baseSafe}_${seenCount + 1}`;
+
+      const rowSlices: ParsedRow[][] = [];
+      for (let j = 0; j < combinedRows.length; j += maxPerFile) {
+        rowSlices.push(combinedRows.slice(j, j + maxPerFile));
+      }
+
+      const grp = buildGroupFromSlices(
+        `pendaftar_${i}_${bucket.pendaftarName}`,
+        bucket.pendaftarName,
+        uniqueSafeName,
+        false,
+        rowSlices,
+        config.zipStructureMode,
+        targetWriteCol,
+        allocationLog
+      );
+
+      const noteParts: string[] = [];
+      for (const [memberName, cnt] of bucket.directCounts.entries()) {
+        noteParts.push(`${memberName}: ${cnt}`);
+      }
+      if (bucket.sharedRows.length > 0) {
+        const splitLabel = splitPoolNames.length > 0 ? splitPoolNames.join('/') : 'Agihan';
+        noteParts.push(`${splitLabel} (agihan): ${bucket.sharedRows.length}`);
+      }
+      if (noteParts.length > 0) {
+        grp.breakdownNote = noteParts.join(' · ');
+      }
+      groups.push(grp);
+    }
+
+    // Keep any unmapped PICs so zero records are dropped
+    const unmappedGroups = Array.from(unmappedMap.values()).sort((a, b) => {
+      if (a.isBlankPic !== b.isBlankPic) return a.isBlankPic ? 1 : -1;
+      return a.picDisplayName.localeCompare(b.picDisplayName, 'ms', { sensitivity: 'base' });
+    });
+
+    for (const ugrp of unmappedGroups) {
+      const baseSafe = ugrp.isBlankPic ? 'Tiada_PIC' : sanitizeFileNamePart(ugrp.picDisplayName);
+      const seenCount = usedSafeNames.get(baseSafe.toLowerCase()) || 0;
+      usedSafeNames.set(baseSafe.toLowerCase(), seenCount + 1);
+      const uniqueSafeName = seenCount === 0 ? baseSafe : `${baseSafe}_${seenCount + 1}`;
+
+      const rowSlices: ParsedRow[][] = [];
+      for (let j = 0; j < ugrp.rows.length; j += maxPerFile) {
+        rowSlices.push(ugrp.rows.slice(j, j + maxPerFile));
+      }
+
+      const grp = buildGroupFromSlices(
+        ugrp.key,
+        ugrp.picDisplayName,
+        uniqueSafeName,
+        ugrp.isBlankPic,
+        rowSlices,
+        config.zipStructureMode,
+        undefined,
+        allocationLog
+      );
+      grp.breakdownNote = 'PIC di luar kumpulan pendaftar';
+      groups.push(grp);
+    }
+
+    applyGlobalFileNaming(groups, allocationLog, config);
+    allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
+
+    const totalFiles = groups.reduce((sum, g) => sum + g.chunks.length, 0);
+    const picsOverLimit = groups.filter((g) => g.totalRecords > maxPerFile).length;
+
+    return {
+      totalRecords: analysis.dataRows.length,
+      totalPics: groups.length,
+      totalFiles,
+      picsOverLimit,
+      blankPicRecords,
+      groups,
+      allocationLog,
+    };
+  }
 
   if (config.splitStrategy === 'sequential-batches') {
     const totalRecords = analysis.dataRows.length;
@@ -981,6 +1244,56 @@ function transformColumnMCellValue(
   };
 }
 
+function applyStandardFontToStyle(
+  style: Partial<ExcelJS.Style> | undefined,
+  fontName: string,
+  fontSize: number
+): Partial<ExcelJS.Style> {
+  const next = style ? deepClone(style) : {};
+  const prevFont = next.font ? { ...next.font } : {};
+  delete (prevFont as Record<string, unknown>).scheme;
+  next.font = {
+    ...prevFont,
+    name: fontName || 'Calibri',
+    size: fontSize || 11,
+  };
+  return next;
+}
+
+function uppercaseExportCellValue(
+  val: ExcelJS.CellValue,
+  standardizeFont: boolean,
+  fontName: string,
+  fontSize: number
+): ExcelJS.CellValue {
+  if (typeof val === 'string') {
+    return val.toUpperCase();
+  }
+  if (val && typeof val === 'object' && 'richText' in (val as unknown as Record<string, unknown>)) {
+    const rt = (val as ExcelJS.CellRichTextValue).richText;
+    if (Array.isArray(rt)) {
+      return {
+        richText: rt.map((part) => {
+          const nextFont = standardizeFont
+            ? (() => {
+                const f = part.font ? { ...deepClone(part.font) } : {};
+                delete (f as Record<string, unknown>).scheme;
+                return { ...f, name: fontName || 'Calibri', size: fontSize || 11 };
+              })()
+            : part.font
+            ? deepClone(part.font)
+            : undefined;
+          return {
+            text: String(part.text ?? '').toUpperCase(),
+            font: nextFont,
+          };
+        }),
+      };
+    }
+  }
+  return val;
+}
+
 export async function buildSplitWorkbookBytes(
   analysis: SheetAnalysis,
   chunk: SplitFileChunk,
@@ -1001,24 +1314,41 @@ export async function buildSplitWorkbookBytes(
     headerFooter: deepClone(analysis.headerFooter),
   });
 
+  const stdFontName = transformOptions.mpFontName || 'Calibri';
+  const stdFontSize = transformOptions.mpFontSize || 11;
+
   for (let c = 1; c <= COLUMN_COUNT_A_TO_V; c++) {
-    const colSnap = analysis.columns[c - 1];
+    const colIdx = c - 1;
+    const colSnap = analysis.columns[colIdx];
     const outCol = outWs.getColumn(c);
     if (colSnap) {
       if (colSnap.width) outCol.width = colSnap.width;
       if (colSnap.hidden) outCol.hidden = colSnap.hidden;
       if (colSnap.outlineLevel) outCol.outlineLevel = colSnap.outlineLevel;
       if (colSnap.style && Object.keys(colSnap.style).length > 0) {
-        const clonedColStyle = deepClone(colSnap.style);
+        let clonedColStyle = deepClone(colSnap.style);
         if (
-          c === COL_INDEX_M + 1 &&
+          colIdx === COL_INDEX_M &&
           transformOptions.stripLeadingZerosColM &&
           isZeroPaddedNumFmt(clonedColStyle.numFmt)
         ) {
           clonedColStyle.numFmt = 'General';
         }
+        if (
+          transformOptions.standardizeMPColumns &&
+          colIdx >= COL_INDEX_M &&
+          colIdx <= COL_INDEX_P
+        ) {
+          clonedColStyle = applyStandardFontToStyle(clonedColStyle, stdFontName, stdFontSize);
+        }
         outCol.style = clonedColStyle;
       }
+    }
+    if (
+      chunk.writePicToColumnIndex !== undefined &&
+      colIdx === chunk.writePicToColumnIndex
+    ) {
+      outCol.width = Math.max(outCol.width || 14, 16);
     }
   }
 
@@ -1051,24 +1381,39 @@ export async function buildSplitWorkbookBytes(
         chunk.writePicToColumnIndex !== undefined &&
         colIdx === chunk.writePicToColumnIndex;
 
-      const isExtractedColO =
-        !isHeaderRow && colIdx === COL_INDEX_O && Boolean(seksyenResult?.extracted);
-      const isExtractedColN =
-        !isHeaderRow && colIdx === COL_INDEX_N && Boolean(seksyenResult?.extracted);
+      const isMPDataCol =
+        !isHeaderRow && colIdx >= COL_INDEX_M && colIdx <= COL_INDEX_P;
+
+      const isCleanedColN =
+        !isHeaderRow && colIdx === COL_INDEX_N && Boolean(seksyenResult?.cleanedN);
+      const isFilledColO =
+        !isHeaderRow && colIdx === COL_INDEX_O && Boolean(seksyenResult?.filledO);
       const isStrippedColM =
         !isHeaderRow && colIdx === COL_INDEX_M && transformOptions.stripLeadingZerosColM;
 
-      if (!snap && !isAssignedPicCol && !isExtractedColO) continue;
+      const applyStdMP = isMPDataCol && transformOptions.standardizeMPColumns;
+
+      if (!snap && !isAssignedPicCol && !isFilledColO) continue;
 
       const outCell = outRow.getCell(c);
       let overrideStyle: Partial<ExcelJS.Style> | undefined;
+      let nextValue: ExcelJS.CellValue = snap ? cloneCellValueForExport(snap.value) : null;
 
       if (isAssignedPicCol) {
-        outCell.value = chunk.picDisplayName;
-      } else if (isExtractedColN && seksyenResult) {
-        outCell.value = seksyenResult.newN === '' ? null : seksyenResult.newN;
-      } else if (isExtractedColO && seksyenResult) {
-        outCell.value = seksyenResult.newO === '' ? null : seksyenResult.newO;
+        nextValue = chunk.picDisplayName;
+        if (!snap) {
+          const fallbackStyle =
+            srcRow.cells[COL_INDEX_S]?.style ||
+            srcRow.cells[colIdx - 1]?.style ||
+            srcRow.cells[0]?.style;
+          if (fallbackStyle) {
+            overrideStyle = deepClone(fallbackStyle);
+          }
+        }
+      } else if (isCleanedColN && seksyenResult) {
+        nextValue = seksyenResult.newN === '' ? null : seksyenResult.newN;
+      } else if (isFilledColO && seksyenResult) {
+        nextValue = seksyenResult.newO === '' ? null : seksyenResult.newO.toUpperCase();
         if (!snap && srcRow.cells[COL_INDEX_N]?.style) {
           overrideStyle = deepClone(srcRow.cells[COL_INDEX_N]!.style);
         }
@@ -1077,16 +1422,25 @@ export async function buildSplitWorkbookBytes(
           srcRow.displayValues[COL_INDEX_M] || '',
           snap
         );
-        outCell.value = colMTransformed.value;
+        nextValue = colMTransformed.value;
         if (colMTransformed.clearZeroPadFmt && snap.style) {
           overrideStyle = deepClone(snap.style);
           if (overrideStyle.numFmt === '@' || isZeroPaddedNumFmt(overrideStyle.numFmt)) {
             overrideStyle.numFmt = 'General';
           }
         }
-      } else if (snap) {
-        outCell.value = cloneCellValueForExport(snap.value);
       }
+
+      if (applyStdMP && !isAssignedPicCol) {
+        nextValue = uppercaseExportCellValue(nextValue, true, stdFontName, stdFontSize);
+        overrideStyle = applyStandardFontToStyle(
+          overrideStyle || snap?.style,
+          stdFontName,
+          stdFontSize
+        );
+      }
+
+      outCell.value = nextValue;
 
       if (overrideStyle && Object.keys(overrideStyle).length > 0) {
         outCell.style = overrideStyle;

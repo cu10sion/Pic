@@ -1,12 +1,13 @@
 import ExcelJS from 'exceljs';
 
 const SAMPLE_PICS: Array<{ name: string; count: number }> = [
-  { name: 'Ahmad Faiz', count: 124 }, // Akan dipecah: 50 + 50 + 24 (3 fail)
-  { name: 'Siti Nurhaliza', count: 78 }, // Akan dipecah: 50 + 28 (2 fail)
-  { name: 'Muhammad Hafiz', count: 50 }, // Tepat 50 (1 fail)
-  { name: 'Nurul Aisyah', count: 34 }, // Kurang 50 (1 fail)
-  { name: 'Tan Wei Ming', count: 19 }, // Kurang 50 (1 fail)
-  { name: 'Priya Nair', count: 62 }, // Akan dipecah: 50 + 12 (2 fail)
+  { name: 'Ashwina', count: 58 },
+  { name: 'Rafidah', count: 47 },
+  { name: 'Zihan', count: 52 },
+  { name: 'Nasir', count: 44 },
+  { name: 'Atiqah', count: 61 },
+  { name: 'Haslyn', count: 39 },
+  { name: 'Liza', count: 66 },
 ];
 
 const NEGERI_LIST = ['Selangor', 'Johor', 'Pulau Pinang', 'Perak', 'Sabah', 'Sarawak', 'Kedah', 'Pahang'];
@@ -21,6 +22,8 @@ const BANDAR_SEKSYEN_LIST = [
   'Bandar Kulim Seksyen 3',
   'Mukim Sungai Petani',
 ];
+
+const HAKMILIK_LIST = ['Geran Mukim', 'Hakmilik Sementara', 'Pajakan Negeri', 'Geran Pajakan'];
 
 export async function createSampleWorkbookFile(): Promise<File> {
   const headers = [
@@ -39,13 +42,13 @@ export async function createSampleWorkbookFile(): Promise<File> {
     'No. Lot',            // M
     'Bandar / Mukim',     // N
     'Seksyen',            // O
-    'Tarikh Sasaran',     // P
+    'Jenis Hakmilik',     // P
     'Status Semasa',      // Q
     'Catatan Awal',       // R
     'Nama PIC',           // S (Column S)
     'Penyelia',           // T
     'Tarikh Kemaskini',   // U
-    'Rujukan Dalaman',    // V
+    'Nama Pendaftar',     // V (Column V)
   ];
 
   const wb = new ExcelJS.Workbook();
@@ -55,7 +58,7 @@ export async function createSampleWorkbookFile(): Promise<File> {
 
   ws.columns = headers.map((h, idx) => ({
     key: `col_${idx}`,
-    width: idx === 13 ? 30 : Math.max(14, h.length + 5),
+    width: idx === 13 ? 30 : idx === 15 ? 22 : Math.max(14, h.length + 5),
   }));
 
   const headerRow = ws.addRow(headers);
@@ -70,7 +73,9 @@ export async function createSampleWorkbookFile(): Promise<File> {
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
-      fgColor: { argb: colNumber === 19 ? 'FF0F766E' : 'FF1E293B' },
+      fgColor: {
+        argb: colNumber === 19 || colNumber === 22 ? 'FF0F766E' : 'FF1E293B',
+      },
     };
     cell.alignment = {
       vertical: 'middle',
@@ -103,10 +108,11 @@ export async function createSampleWorkbookFile(): Promise<File> {
     const kategori = KATEGORI_LIST[seq % KATEGORI_LIST.length];
     const status = STATUS_LIST[seq % STATUS_LIST.length];
     const regDate = new Date(Date.UTC(2026, seq % 11, (seq % 27) + 1));
-    const targetDate = new Date(Date.UTC(2026, (seq + 1) % 11, (seq % 26) + 2));
     const updateDate = new Date(Date.UTC(2026, 11, (seq % 20) + 1));
     const noLot = String(5440 + seq).padStart(7, '0');
     const bandarMukim = BANDAR_SEKSYEN_LIST[seq % BANDAR_SEKSYEN_LIST.length];
+    const existingSeksyen = seq % 5 === 0 ? 'Seksyen 8' : '';
+    const hakmilik = HAKMILIK_LIST[seq % HAKMILIK_LIST.length];
 
     const row = ws.addRow([
       `REF-2026-${String(seq).padStart(4, '0')}`,
@@ -123,19 +129,23 @@ export async function createSampleWorkbookFile(): Promise<File> {
       `Unit ${String.fromCharCode(65 + (seq % 4))}`,
       noLot,
       bandarMukim,
-      '',
-      targetDate,
+      existingSeksyen,
+      hakmilik,
       status,
       seq % 4 === 0 ? 'Perlu pengesahan lanjut' : '-',
       pic,
       seq % 2 === 0 ? 'En. Razak' : 'Pn. Faridah',
       updateDate,
-      `INT-${String(seq).padStart(5, '0')}`,
+      '',
     ]);
 
     row.height = 20;
     row.eachCell((cell, colNumber) => {
-      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      cell.font = {
+        name: colNumber === 14 && seq % 2 === 0 ? 'Times New Roman' : 'Calibri',
+        size: colNumber === 16 && seq % 3 === 0 ? 9 : 10,
+        color: { argb: 'FF0F172A' },
+      };
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
@@ -144,7 +154,7 @@ export async function createSampleWorkbookFile(): Promise<File> {
       };
       cell.alignment = { vertical: 'middle', horizontal: 'left' };
 
-      if (colNumber === 2 || colNumber === 16 || colNumber === 21) {
+      if (colNumber === 2 || colNumber === 21) {
         cell.numFmt = 'dd/mm/yyyy';
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
       } else if (colNumber === 13) {

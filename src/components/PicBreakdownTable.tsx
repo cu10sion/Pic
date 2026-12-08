@@ -140,6 +140,11 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                         >
                           {group.picDisplayName}
                         </span>
+                        {group.breakdownNote && (
+                          <span className="text-[11px] text-slate-500">
+                            {group.breakdownNote}
+                          </span>
+                        )}
                         {isSplit && (
                           <span className="text-xs text-teal-700">
                             Melebihi {maxRecordsPerFile} rekod

@@ -8,14 +8,16 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import {
+  COL_INDEX_V,
   COLUMN_LETTERS_A_TO_V,
   DEFAULT_MAX_RECORDS_PER_FILE,
+  DEFAULT_PENDAFTAR_RULES,
+  DEFAULT_PENDAFTAR_SPLIT_NAMES,
   DEFAULT_PIC_COLUMN_INDEX,
   EqualDistributionMethod,
   FileNamingMode,
   RowTransformOptions,
   SplitConfig,
-  SplitStrategyMode,
   WorkbookData,
   ZipStructureMode,
   analyzeSheet,
@@ -25,6 +27,7 @@ import {
   groupAndSplitRecords,
   parseIndividualNames,
   readExcelFile,
+  sheetHasPendaftarMembers,
   triggerDownloadBlob,
 } from './utils/excelSplitter';
 import { createSampleWorkbookFile } from './utils/sampleExcel';
@@ -48,14 +51,21 @@ export default function App() {
     caseInsensitivePic: false,
     zipStructureMode: 'pic-zips',
     includeAllocationReport: true,
-    splitStrategy: 'by-pic-column',
+    splitStrategy: 'pendaftar-grouping',
     individualNamesText: '',
     equalDistributionMethod: 'blocks-of-50',
     writeAssignedNameToPicColumn: true,
+    pendaftarRules: DEFAULT_PENDAFTAR_RULES,
+    pendaftarSplitNamesText: DEFAULT_PENDAFTAR_SPLIT_NAMES,
+    pendaftarTargetColumnIndex: COL_INDEX_V, // Column V
+    writePendaftarToTargetColumn: true,
     fileNamingMode: 'sequential-prefix',
     fileLabelPrefix: 'KPPU',
     stripLeadingZerosColM: true,
     extractSeksyenColNToO: true,
+    standardizeMPColumns: true,
+    mpFontName: 'Calibri',
+    mpFontSize: 11,
   });
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('summary');
@@ -80,8 +90,19 @@ export default function App() {
     try {
       const data = await readExcelFile(file);
       const firstSheet = data.sheetNames[0];
+      const firstAnalysis = analyzeSheet(data.workbook, firstSheet, config.headerRowNumber);
+      const hasTeamMembers = sheetHasPendaftarMembers(
+        firstAnalysis,
+        config.picColumnIndex,
+        config.pendaftarRules,
+        config.pendaftarSplitNamesText
+      );
       setWorkbookData(data);
       setSelectedSheet(firstSheet);
+      setConfig((prev) => ({
+        ...prev,
+        splitStrategy: hasTeamMembers ? 'pendaftar-grouping' : 'by-pic-column',
+      }));
       setActiveTab('summary');
       setSearchQuery('');
       setFilterMode('all');
@@ -168,6 +189,9 @@ export default function App() {
     const transformOptions: RowTransformOptions = {
       stripLeadingZerosColM: config.stripLeadingZerosColM,
       extractSeksyenColNToO: config.extractSeksyenColNToO,
+      standardizeMPColumns: config.standardizeMPColumns,
+      mpFontName: config.mpFontName,
+      mpFontSize: config.mpFontSize,
     };
 
     try {
@@ -453,6 +477,19 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
+                      setConfig((prev) => ({ ...prev, splitStrategy: 'pendaftar-grouping' }))
+                    }
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      config.splitStrategy === 'pendaftar-grouping'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Kumpulan Pendaftar (Don, Nawal, Zarif + Agih Liza)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
                       setConfig((prev) => ({ ...prev, splitStrategy: 'by-pic-column' }))
                     }
                     className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -505,6 +542,192 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              {config.splitStrategy === 'pendaftar-grouping' && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">
+                        Pemetaan Kumpulan PIC kepada Pendaftar &amp; Agihan Sama Rata
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Rekod dari Kolum {activePicColumnLetter} dikumpulkan ikut Pendaftar, manakala rekod di bahagian agihan dibahagi sama rata kepada semua Pendaftar.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          pendaftarRules: DEFAULT_PENDAFTAR_RULES,
+                          pendaftarSplitNamesText: DEFAULT_PENDAFTAR_SPLIT_NAMES,
+                          pendaftarTargetColumnIndex: COL_INDEX_V,
+                          writePendaftarToTargetColumn: true,
+                        }))
+                      }
+                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Tetapan Asal (Don, Nawal, Zarif)
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                    {config.pendaftarRules.map((rule, ruleIdx) => (
+                      <div
+                        key={rule.id}
+                        className="rounded-lg border border-slate-200 bg-white p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor={`pendaftar-name-${rule.id}`}
+                            className="text-[11px] font-semibold text-slate-600"
+                          >
+                            Nama Pendaftar #{ruleIdx + 1}
+                          </label>
+                          {config.pendaftarRules.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setConfig((prev) => ({
+                                  ...prev,
+                                  pendaftarRules: prev.pendaftarRules.filter(
+                                    (r) => r.id !== rule.id
+                                  ),
+                                }))
+                              }
+                              className="text-[11px] text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              Buang
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          id={`pendaftar-name-${rule.id}`}
+                          type="text"
+                          value={rule.pendaftarName}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              pendaftarRules: prev.pendaftarRules.map((r) =>
+                                r.id === rule.id
+                                  ? { ...r, pendaftarName: e.target.value }
+                                  : r
+                              ),
+                            }))
+                          }
+                          placeholder="Nama Pendaftar"
+                          className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                        />
+                        <div>
+                          <label
+                            htmlFor={`pendaftar-members-${rule.id}`}
+                            className="block text-[11px] font-medium text-slate-500"
+                          >
+                            Nama PIC di bawah Pendaftar ini (pisah dengan koma):
+                          </label>
+                          <input
+                            id={`pendaftar-members-${rule.id}`}
+                            type="text"
+                            value={rule.memberNamesText}
+                            onChange={(e) =>
+                              setConfig((prev) => ({
+                                ...prev,
+                                pendaftarRules: prev.pendaftarRules.map((r) =>
+                                  r.id === rule.id
+                                    ? { ...r, memberNamesText: e.target.value }
+                                    : r
+                                ),
+                              }))
+                            }
+                            placeholder="Contoh: Ashwina, Rafidah"
+                            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-3">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="pendaftar-split-names"
+                          className="text-xs font-medium text-slate-700 whitespace-nowrap"
+                        >
+                          Bahagi sama rata kepada semua Pendaftar:
+                        </label>
+                        <input
+                          id="pendaftar-split-names"
+                          type="text"
+                          value={config.pendaftarSplitNamesText}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              pendaftarSplitNamesText: e.target.value,
+                            }))
+                          }
+                          placeholder="Liza"
+                          className="min-h-[34px] w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={config.writePendaftarToTargetColumn}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              writePendaftarToTargetColumn: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                        />
+                        <span>Masukkan nama Pendaftar terus ke</span>
+                      </label>
+
+                      <select
+                        aria-label="Kolum sasaran nama Pendaftar"
+                        value={config.pendaftarTargetColumnIndex}
+                        disabled={!config.writePendaftarToTargetColumn}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            pendaftarTargetColumnIndex: Number(e.target.value),
+                          }))
+                        }
+                        className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none disabled:opacity-50"
+                      >
+                        {COLUMN_LETTERS_A_TO_V.map((letter, idx) => (
+                          <option key={letter} value={idx}>
+                            Kolum {letter} — {analysis.columnHeaders[idx]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          pendaftarRules: [
+                            ...prev.pendaftarRules,
+                            {
+                              id: `p_${Date.now()}`,
+                              pendaftarName: `Pendaftar ${prev.pendaftarRules.length + 1}`,
+                              memberNamesText: '',
+                            },
+                          ],
+                        }))
+                      }
+                      className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      + Tambah Pendaftar
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {config.splitStrategy === 'equal-individuals' && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
@@ -883,8 +1106,60 @@ export default function App() {
                       }
                       className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                     />
-                    <span>Padam &apos;Seksyen ...&apos; di Kolum N &amp; tulis ke Kolum O</span>
+                    <span>Padam &apos;Seksyen ...&apos; di Kolum N &amp; isi ke Kolum O jika kosong (HURUF BESAR)</span>
                   </label>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.standardizeMPColumns}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            standardizeMPColumns: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>Seragamkan Kolum M–P (HURUF BESAR, Font &amp; Saiz):</span>
+                    </label>
+                    {config.standardizeMPColumns && (
+                      <>
+                        <select
+                          aria-label="Font Kolum M hingga P"
+                          value={config.mpFontName}
+                          onChange={(e) =>
+                            setConfig((prev) => ({ ...prev, mpFontName: e.target.value }))
+                          }
+                          className="min-h-[32px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                        >
+                          <option value="Calibri">Calibri</option>
+                          <option value="Arial">Arial</option>
+                          <option value="Times New Roman">Times New Roman</option>
+                          <option value="Tahoma">Tahoma</option>
+                          <option value="Verdana">Verdana</option>
+                        </select>
+                        <select
+                          aria-label="Saiz Font Kolum M hingga P"
+                          value={config.mpFontSize}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              mpFontSize: Number(e.target.value) || 11,
+                            }))
+                          }
+                          className="min-h-[32px] rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                        >
+                          <option value={9}>9 pt</option>
+                          <option value={10}>10 pt</option>
+                          <option value={11}>11 pt</option>
+                          <option value={12}>12 pt</option>
+                          <option value={14}>14 pt</option>
+                        </select>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <span className="font-mono text-xs text-slate-500">
@@ -1015,6 +1290,9 @@ export default function App() {
                 transformOptions={{
                   stripLeadingZerosColM: config.stripLeadingZerosColM,
                   extractSeksyenColNToO: config.extractSeksyenColNToO,
+                  standardizeMPColumns: config.standardizeMPColumns,
+                  mpFontName: config.mpFontName,
+                  mpFontSize: config.mpFontSize,
                 }}
                 onPreviewChunk={handlePreviewChunk}
               />
@@ -1035,6 +1313,9 @@ export default function App() {
                 transformOptions={{
                   stripLeadingZerosColM: config.stripLeadingZerosColM,
                   extractSeksyenColNToO: config.extractSeksyenColNToO,
+                  standardizeMPColumns: config.standardizeMPColumns,
+                  mpFontName: config.mpFontName,
+                  mpFontSize: config.mpFontSize,
                 }}
                 onSelectPic={setSelectedPicKey}
                 onSelectChunk={setSelectedChunkId}

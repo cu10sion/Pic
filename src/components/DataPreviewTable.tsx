@@ -125,19 +125,31 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                 <th className="sticky left-12 z-20 w-20 border-r border-slate-300 bg-slate-100 px-2.5 py-1.5 text-center text-teal-800">
                   Bil Asal
                 </th>
-                {COLUMN_LETTERS_A_TO_V.map((letter, idx) => (
-                  <th
-                    key={letter}
-                    className={`min-w-[130px] border-r border-slate-200 px-3 py-1.5 text-center ${
-                      idx === picColumnIndex
-                        ? 'bg-teal-100/80 text-teal-900'
-                        : 'bg-slate-100 text-slate-500'
-                    }`}
-                  >
-                    Kolum {letter}
-                    {idx === picColumnIndex ? ' (PIC)' : ''}
-                  </th>
-                ))}
+                {COLUMN_LETTERS_A_TO_V.map((letter, idx) => {
+                  const isPicCol = idx === picColumnIndex;
+                  const isTargetWriteCol =
+                    activeChunk.writePicToColumnIndex !== undefined &&
+                    idx === activeChunk.writePicToColumnIndex;
+                  return (
+                    <th
+                      key={letter}
+                      className={`min-w-[130px] border-r border-slate-200 px-3 py-1.5 text-center ${
+                        isTargetWriteCol
+                          ? 'bg-emerald-100/80 text-emerald-900'
+                          : isPicCol
+                          ? 'bg-teal-100/80 text-teal-900'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      Kolum {letter}
+                      {isTargetWriteCol
+                        ? ' (Pendaftar)'
+                        : isPicCol
+                        ? ' (PIC)'
+                        : ''}
+                    </th>
+                  );
+                })}
               </tr>
               <tr className="border-b border-slate-300 bg-slate-50 text-xs font-semibold text-slate-900">
                 <th className="sticky left-0 z-20 border-r border-slate-200 bg-slate-50 px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-500">
@@ -146,17 +158,27 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                 <th className="sticky left-12 z-20 border-r border-slate-300 bg-slate-50 px-2.5 py-2.5 text-center font-mono text-[11px] text-teal-800">
                   No. Bil
                 </th>
-                {analysis.columnHeaders.map((headerText, idx) => (
-                  <th
-                    key={COLUMN_LETTERS_A_TO_V[idx]}
-                    className={`border-r border-slate-200 px-3 py-2.5 whitespace-nowrap ${
-                      idx === picColumnIndex ? 'bg-teal-50/70 text-teal-950' : ''
-                    }`}
-                    title={headerText}
-                  >
-                    <div className="max-w-[200px] truncate">{headerText}</div>
-                  </th>
-                ))}
+                {analysis.columnHeaders.map((headerText, idx) => {
+                  const isPicCol = idx === picColumnIndex;
+                  const isTargetWriteCol =
+                    activeChunk.writePicToColumnIndex !== undefined &&
+                    idx === activeChunk.writePicToColumnIndex;
+                  return (
+                    <th
+                      key={COLUMN_LETTERS_A_TO_V[idx]}
+                      className={`border-r border-slate-200 px-3 py-2.5 whitespace-nowrap ${
+                        isTargetWriteCol
+                          ? 'bg-emerald-50/70 text-emerald-950'
+                          : isPicCol
+                          ? 'bg-teal-50/70 text-teal-950'
+                          : ''
+                      }`}
+                      title={headerText}
+                    >
+                      <div className="max-w-[200px] truncate">{headerText}</div>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 bg-white">
@@ -180,12 +202,17 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                     </td>
                     {COLUMN_LETTERS_A_TO_V.map((letter, colIdx) => {
                       const isPicCol = colIdx === picColumnIndex;
+                      const isTargetWriteCol =
+                        activeChunk.writePicToColumnIndex !== undefined &&
+                        colIdx === activeChunk.writePicToColumnIndex;
                       const val = displayVals[colIdx] || '';
                       return (
                         <td
                           key={letter}
                           className={`border-r border-slate-100 px-3 py-2 whitespace-nowrap ${
-                            isPicCol
+                            isTargetWriteCol
+                              ? 'bg-emerald-50/30 font-semibold text-emerald-950'
+                              : isPicCol
                               ? 'bg-teal-50/30 font-medium text-teal-950'
                               : 'text-slate-700'
                           }`}

@@ -234,7 +234,12 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                             group.isBlankPic ? 'text-amber-800 italic' : 'text-slate-900'
                           }`}
                         >
-                          {group.picDisplayName}
+                          <div>{group.picDisplayName}</div>
+                          {group.breakdownNote && (
+                            <div className="text-[11px] font-normal text-slate-500">
+                              {group.breakdownNote}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-teal-800">
                           {group.chunks.length.toLocaleString('ms-MY')}
