@@ -4,6 +4,7 @@ import {
   SheetAnalysis,
   SplitSummary,
   buildAllocationReportBytes,
+  formatGroupFileRange,
   triggerDownloadBlob,
 } from '../utils/excelSplitter';
 
@@ -158,12 +159,130 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
       </div>
 
       {subMode === 'by-pic' ? (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-          {filteredGroups.length === 0 ? (
-            <div className="px-6 py-12 text-center text-sm text-slate-500">
-              Tiada PIC atau nombor bil yang sepadan dengan carian anda.
+        <div className="space-y-4">
+          {filteredGroups.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900">
+                    Ringkasan Jumlah Fail &amp; Data Diterima Setiap Orang
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Pecahan jumlah fail dan jumlah rekod yang diagihkan kepada setiap PIC atau individu
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const header = 'No.\tNama PIC / Individu\tJumlah Fail\tJumlah Data Diterima\tFail Diterima\tJulat Bil Asal';
+                    const lines = filteredGroups.map((g, i) =>
+                      [
+                        i + 1,
+                        g.picDisplayName,
+                        g.chunks.length,
+                        g.totalRecords,
+                        formatGroupFileRange(g),
+                        g.bilSummary,
+                      ].join('\t')
+                    );
+                    const totalLine = [
+                      '',
+                      'JUMLAH KESELURUHAN',
+                      filteredGroups.reduce((s, g) => s + g.chunks.length, 0),
+                      filteredGroups.reduce((s, g) => s + g.totalRecords, 0),
+                      `${filteredGroups.length} orang`,
+                      '-',
+                    ].join('\t');
+                    handleCopy('summary-table', [header, ...lines, totalLine].join('\n'));
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedKey === 'summary-table' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                      <span className="text-teal-800">Disalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Salin Ringkasan</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/60 font-semibold text-slate-600">
+                      <th className="w-12 py-2.5 pl-5 pr-2 text-center">No.</th>
+                      <th className="py-2.5 px-3">Nama PIC / Individu</th>
+                      <th className="py-2.5 px-3 text-right">Jumlah Fail</th>
+                      <th className="py-2.5 px-3 text-right">Jumlah Data Diterima</th>
+                      <th className="py-2.5 px-3">Fail Output Diterima</th>
+                      <th className="py-2.5 pl-3 pr-5">Julat Bil Data Asal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredGroups.map((group, idx) => (
+                      <tr key={`sum-${group.key}`} className="hover:bg-slate-50/80">
+                        <td className="py-2.5 pl-5 pr-2 text-center font-mono tabular-nums text-slate-400">
+                          {idx + 1}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 font-medium ${
+                            group.isBlankPic ? 'text-amber-800 italic' : 'text-slate-900'
+                          }`}
+                        >
+                          {group.picDisplayName}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-teal-800">
+                          {group.chunks.length.toLocaleString('ms-MY')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                          {group.totalRecords.toLocaleString('ms-MY')}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-700">
+                          {formatGroupFileRange(group)}
+                        </td>
+                        <td className="py-2.5 pl-3 pr-5 font-mono tabular-nums text-slate-600">
+                          <div className="max-w-[260px] truncate" title={group.bilSummary}>
+                            {group.bilSummary}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-900">
+                    <tr>
+                      <td className="py-2.5 pl-5 pr-2" />
+                      <td className="py-2.5 px-3">JUMLAH KESELURUHAN</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-teal-800">
+                        {filteredGroups
+                          .reduce((s, g) => s + g.chunks.length, 0)
+                          .toLocaleString('ms-MY')}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {filteredGroups
+                          .reduce((s, g) => s + g.totalRecords, 0)
+                          .toLocaleString('ms-MY')}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600" colSpan={2}>
+                        {filteredGroups.length} individu / PIC
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
             </div>
-          ) : (
+          )}
+
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {filteredGroups.length === 0 ? (
+              <div className="px-6 py-12 text-center text-sm text-slate-500">
+                Tiada PIC atau nombor bil yang sepadan dengan carian anda.
+              </div>
+            ) : (
             <div className="divide-y divide-slate-200">
               {filteredGroups.map((group) => (
                 <div key={group.key} className="px-5 py-4">
@@ -245,6 +364,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
               ))}
             </div>
           )}
+          </div>
         </div>
       ) : (
         <div className="space-y-3">

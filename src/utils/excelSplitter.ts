@@ -123,6 +123,20 @@ export interface SplitSummary {
   allocationLog: BilAllocationEntry[];
 }
 
+export const COL_INDEX_M = 12; // 0-based Column M (1-based: 13)
+export const COL_INDEX_N = 13; // 0-based Column N (1-based: 14)
+export const COL_INDEX_O = 14; // 0-based Column O (1-based: 15)
+
+export interface RowTransformOptions {
+  stripLeadingZerosColM: boolean;
+  extractSeksyenColNToO: boolean;
+}
+
+export const DEFAULT_ROW_TRANSFORM_OPTIONS: RowTransformOptions = {
+  stripLeadingZerosColM: true,
+  extractSeksyenColNToO: true,
+};
+
 export interface SplitConfig {
   headerRowNumber: number; // 1-based, default 1
   picColumnIndex: number; // 0-based, default 18 (Column S)
@@ -136,6 +150,107 @@ export interface SplitConfig {
   writeAssignedNameToPicColumn: boolean;
   fileNamingMode: FileNamingMode;
   fileLabelPrefix: string;
+  stripLeadingZerosColM: boolean;
+  extractSeksyenColNToO: boolean;
+}
+
+export function transformColumnMDisplay(rawDisplay: string): string {
+  const trimmed = rawDisplay.trim();
+  if (!trimmed) return rawDisplay;
+  return trimmed.replace(/^0+(?=\d)/, '');
+}
+
+function isZeroPaddedNumFmt(numFmt?: string): boolean {
+  if (!numFmt) return false;
+  const cleaned = numFmt.replace(/"[^"]*"/g, '').trim();
+  return /^0{2,}$/.test(cleaned);
+}
+
+export function transformColumnsNAndO(
+  rawColN: string,
+  rawColO: string
+): { newN: string; newO: string; extracted: boolean } {
+  if (!rawColN || !rawColN.trim()) {
+    return { newN: rawColN, newO: rawColO, extracted: false };
+  }
+
+  const seksyenRegex = /\bseksyen(?:\s*[-:]?\s*[a-z0-9]+(?:\/[a-z0-9]+)?)?/i;
+  const match = seksyenRegex.exec(rawColN);
+  if (!match) {
+    return { newN: rawColN, newO: rawColO, extracted: false };
+  }
+
+  const matchedText = match[0]
+    .replace(/^seksyen/i, 'Seksyen')
+    .replace(/\s*[-:]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const before = rawColN.slice(0, match.index);
+  const after = rawColN.slice(match.index + match[0].length);
+  const hasCommaJoin = /,\s*$/.test(before) && /^\s*,/.test(after);
+  const afterHadLeadingComma = /^\s*,/.test(after);
+  const beforeHadTrailingComma = /,\s*$/.test(before);
+
+  const left = before.replace(/[\s,;\-]+$/g, '').trim();
+  const right = after.replace(/^[\s,;\-]+/g, '').trim();
+
+  let newN = '';
+  if (left && right) {
+    newN =
+      hasCommaJoin || afterHadLeadingComma || beforeHadTrailingComma
+        ? `${left}, ${right}`
+        : `${left} ${right}`;
+  } else {
+    newN = left || right;
+  }
+
+  return {
+    newN,
+    newO: matchedText,
+    extracted: true,
+  };
+}
+
+export function getTransformedRowDisplayValues(
+  row: ParsedRow,
+  options: RowTransformOptions,
+  assignedPicColIndex?: number,
+  assignedPicName?: string
+): string[] {
+  const values = [...row.displayValues];
+
+  if (
+    assignedPicColIndex !== undefined &&
+    assignedPicName !== undefined &&
+    assignedPicColIndex >= 0 &&
+    assignedPicColIndex < COLUMN_COUNT_A_TO_V
+  ) {
+    values[assignedPicColIndex] = assignedPicName;
+  }
+
+  if (options.stripLeadingZerosColM) {
+    values[COL_INDEX_M] = transformColumnMDisplay(values[COL_INDEX_M] || '');
+  }
+
+  if (options.extractSeksyenColNToO) {
+    const res = transformColumnsNAndO(values[COL_INDEX_N] || '', values[COL_INDEX_O] || '');
+    if (res.extracted) {
+      values[COL_INDEX_N] = res.newN;
+      values[COL_INDEX_O] = res.newO;
+    }
+  }
+
+  return values;
+}
+
+export function formatGroupFileRange(group: PicGroup): string {
+  if (group.chunks.length === 0) return '-';
+  if (group.chunks.length === 1) return group.chunks[0].fileName;
+  if (group.chunks.length <= 3) {
+    return group.chunks.map((c) => c.fileName).join(', ');
+  }
+  return `${group.chunks[0].fileName} – ${group.chunks[group.chunks.length - 1].fileName}`;
 }
 
 export function parseIndividualNames(text: string): string[] {
@@ -843,9 +958,33 @@ function applyGlobalFileNaming(
   }
 }
 
+function transformColumnMCellValue(
+  rawDisplay: string,
+  snap: CellSnapshot | null
+): { value: ExcelJS.CellValue; clearZeroPadFmt: boolean } {
+  const stripped = transformColumnMDisplay(rawDisplay);
+  if (stripped === rawDisplay.trim() && snap && typeof snap.value === 'number') {
+    return {
+      value: snap.value,
+      clearZeroPadFmt: isZeroPaddedNumFmt(snap.style?.numFmt),
+    };
+  }
+  if (/^\d{1,15}$/.test(stripped)) {
+    return {
+      value: Number(stripped),
+      clearZeroPadFmt: true,
+    };
+  }
+  return {
+    value: stripped === '' ? null : stripped,
+    clearZeroPadFmt: true,
+  };
+}
+
 export async function buildSplitWorkbookBytes(
   analysis: SheetAnalysis,
-  chunk: SplitFileChunk
+  chunk: SplitFileChunk,
+  transformOptions: RowTransformOptions = DEFAULT_ROW_TRANSFORM_OPTIONS
 ): Promise<Uint8Array> {
   const outWb = new ExcelJS.Workbook();
   if (analysis.themes) {
@@ -870,7 +1009,15 @@ export async function buildSplitWorkbookBytes(
       if (colSnap.hidden) outCol.hidden = colSnap.hidden;
       if (colSnap.outlineLevel) outCol.outlineLevel = colSnap.outlineLevel;
       if (colSnap.style && Object.keys(colSnap.style).length > 0) {
-        outCol.style = deepClone(colSnap.style);
+        const clonedColStyle = deepClone(colSnap.style);
+        if (
+          c === COL_INDEX_M + 1 &&
+          transformOptions.stripLeadingZerosColM &&
+          isZeroPaddedNumFmt(clonedColStyle.numFmt)
+        ) {
+          clonedColStyle.numFmt = 'General';
+        }
+        outCol.style = clonedColStyle;
       }
     }
   }
@@ -888,23 +1035,62 @@ export async function buildSplitWorkbookBytes(
     if (srcRow.hidden) outRow.hidden = srcRow.hidden;
     if (srcRow.outlineLevel) outRow.outlineLevel = srcRow.outlineLevel;
 
+    const seksyenResult =
+      !isHeaderRow && transformOptions.extractSeksyenColNToO
+        ? transformColumnsNAndO(
+            srcRow.displayValues[COL_INDEX_N] || '',
+            srcRow.displayValues[COL_INDEX_O] || ''
+          )
+        : null;
+
     for (let c = 1; c <= COLUMN_COUNT_A_TO_V; c++) {
-      const snap = srcRow.cells[c - 1];
+      const colIdx = c - 1;
+      const snap = srcRow.cells[colIdx];
       const isAssignedPicCol =
         !isHeaderRow &&
         chunk.writePicToColumnIndex !== undefined &&
-        c === chunk.writePicToColumnIndex + 1;
+        colIdx === chunk.writePicToColumnIndex;
 
-      if (!snap && !isAssignedPicCol) continue;
+      const isExtractedColO =
+        !isHeaderRow && colIdx === COL_INDEX_O && Boolean(seksyenResult?.extracted);
+      const isExtractedColN =
+        !isHeaderRow && colIdx === COL_INDEX_N && Boolean(seksyenResult?.extracted);
+      const isStrippedColM =
+        !isHeaderRow && colIdx === COL_INDEX_M && transformOptions.stripLeadingZerosColM;
+
+      if (!snap && !isAssignedPicCol && !isExtractedColO) continue;
 
       const outCell = outRow.getCell(c);
+      let overrideStyle: Partial<ExcelJS.Style> | undefined;
+
       if (isAssignedPicCol) {
         outCell.value = chunk.picDisplayName;
+      } else if (isExtractedColN && seksyenResult) {
+        outCell.value = seksyenResult.newN === '' ? null : seksyenResult.newN;
+      } else if (isExtractedColO && seksyenResult) {
+        outCell.value = seksyenResult.newO === '' ? null : seksyenResult.newO;
+        if (!snap && srcRow.cells[COL_INDEX_N]?.style) {
+          overrideStyle = deepClone(srcRow.cells[COL_INDEX_N]!.style);
+        }
+      } else if (isStrippedColM && snap) {
+        const colMTransformed = transformColumnMCellValue(
+          srcRow.displayValues[COL_INDEX_M] || '',
+          snap
+        );
+        outCell.value = colMTransformed.value;
+        if (colMTransformed.clearZeroPadFmt && snap.style) {
+          overrideStyle = deepClone(snap.style);
+          if (overrideStyle.numFmt === '@' || isZeroPaddedNumFmt(overrideStyle.numFmt)) {
+            overrideStyle.numFmt = 'General';
+          }
+        }
       } else if (snap) {
         outCell.value = cloneCellValueForExport(snap.value);
       }
 
-      if (snap && snap.style && Object.keys(snap.style).length > 0) {
+      if (overrideStyle && Object.keys(overrideStyle).length > 0) {
+        outCell.style = overrideStyle;
+      } else if (snap && snap.style && Object.keys(snap.style).length > 0) {
         outCell.style = deepClone(snap.style);
       }
     }
@@ -940,6 +1126,93 @@ export async function buildAllocationReportBytes(
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
 
+  // Sheet 1: Per-person summary (jumlah fail & jumlah data diterima setiap orang)
+  const wsPerson = wb.addWorksheet('Ringkasan_Setiap_Orang', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  wsPerson.columns = [
+    { width: 8 },
+    { width: 28 },
+    { width: 20 },
+    { width: 22 },
+    { width: 34 },
+    { width: 40 },
+  ];
+
+  const personHeader = wsPerson.addRow([
+    'No.',
+    'Nama PIC / Individu',
+    'Jumlah Fail Diterima',
+    'Jumlah Data Diterima',
+    'Fail Output Diterima',
+    'Julat Bil Data Asal',
+  ]);
+  personHeader.height = 24;
+  personHeader.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  summary.groups.forEach((group, idx) => {
+    const fileRange = formatGroupFileRange(group);
+    const row = wsPerson.addRow([
+      idx + 1,
+      group.picDisplayName,
+      group.chunks.length,
+      group.totalRecords,
+      fileRange,
+      group.bilSummary,
+    ]);
+    row.eachCell((cell, colNum) => {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal:
+          colNum === 1 ? 'center' : colNum === 3 || colNum === 4 ? 'right' : 'left',
+        wrapText: true,
+      };
+    });
+  });
+
+  const personTotalRow = wsPerson.addRow([
+    '',
+    'JUMLAH KESELURUHAN',
+    summary.totalFiles,
+    summary.totalRecords,
+    `${summary.totalPics} individu / PIC`,
+    summary.totalRecords > 0 ? `1–${summary.totalRecords}` : '-',
+  ]);
+  personTotalRow.height = 22;
+  personTotalRow.eachCell((cell, colNum) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    cell.border = {
+      top: { style: 'medium', color: { argb: 'FF0F172A' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: colNum === 3 || colNum === 4 ? 'right' : 'left',
+    };
+  });
+
+  // Sheet 2: Per-file summary
   const wsSummary = wb.addWorksheet('Ringkasan_Bil_PIC', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
@@ -1008,6 +1281,7 @@ export async function buildAllocationReportBytes(
     }
   }
 
+  // Sheet 3: Per-record detailed log
   const wsLog = wb.addWorksheet('Log_Terperinci_Bil', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
@@ -1073,12 +1347,13 @@ export async function buildAllocationReportBytes(
 
 export async function generatePicZipBlob(
   analysis: SheetAnalysis,
-  group: PicGroup
+  group: PicGroup,
+  transformOptions: RowTransformOptions = DEFAULT_ROW_TRANSFORM_OPTIONS
 ): Promise<Blob> {
   const zip = new JSZip();
   for (let i = 0; i < group.chunks.length; i++) {
     const chunk = group.chunks[i];
-    const bytes = await buildSplitWorkbookBytes(analysis, chunk);
+    const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
     zip.file(chunk.fileName, bytes);
     if ((i + 1) % 6 === 0) {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1096,7 +1371,8 @@ export async function generateAllZipBlob(
   summary: SplitSummary,
   zipStructureMode: ZipStructureMode,
   includeAllocationReport: boolean,
-  onProgress?: (completed: number, total: number, currentFile: string) => void
+  onProgress?: (completed: number, total: number, currentFile: string) => void,
+  transformOptions: RowTransformOptions = DEFAULT_ROW_TRANSFORM_OPTIONS
 ): Promise<Blob> {
   const masterZip = new JSZip();
   const total = summary.totalFiles + (includeAllocationReport ? 1 : 0);
@@ -1118,7 +1394,7 @@ export async function generateAllZipBlob(
     for (const group of summary.groups) {
       const picZip = new JSZip();
       for (const chunk of group.chunks) {
-        const bytes = await buildSplitWorkbookBytes(analysis, chunk);
+        const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
         picZip.file(chunk.fileName, bytes);
         completed += 1;
         if (onProgress) {
@@ -1139,7 +1415,7 @@ export async function generateAllZipBlob(
     const allChunks = summary.groups.flatMap((g) => g.chunks);
     for (let i = 0; i < allChunks.length; i++) {
       const chunk = allChunks[i];
-      const bytes = await buildSplitWorkbookBytes(analysis, chunk);
+      const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
       const zipPath =
         zipStructureMode === 'pic-folders' && !isSingleAllDataGroup
           ? `${chunk.safePicName}/${chunk.fileName}`

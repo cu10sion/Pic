@@ -13,6 +13,7 @@ import {
   DEFAULT_PIC_COLUMN_INDEX,
   EqualDistributionMethod,
   FileNamingMode,
+  RowTransformOptions,
   SplitConfig,
   SplitStrategyMode,
   WorkbookData,
@@ -53,6 +54,8 @@ export default function App() {
     writeAssignedNameToPicColumn: true,
     fileNamingMode: 'sequential-prefix',
     fileLabelPrefix: 'KPPU',
+    stripLeadingZerosColM: true,
+    extractSeksyenColNToO: true,
   });
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('summary');
@@ -162,6 +165,11 @@ export default function App() {
       currentFile: '',
     });
 
+    const transformOptions: RowTransformOptions = {
+      stripLeadingZerosColM: config.stripLeadingZerosColM,
+      extractSeksyenColNToO: config.extractSeksyenColNToO,
+    };
+
     try {
       const zipBlob = await generateAllZipBlob(
         analysis,
@@ -175,7 +183,8 @@ export default function App() {
             total,
             currentFile,
           });
-        }
+        },
+        transformOptions
       );
 
       const baseName = (workbookData?.fileName || 'Rekod_PIC').replace(/\.[^/.]+$/, '');
@@ -846,6 +855,36 @@ export default function App() {
                     />
                     <span>Sertakan fail Rekod Bil PIC dalam ZIP</span>
                   </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.stripLeadingZerosColM}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          stripLeadingZerosColM: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Buang &apos;0&apos; di hadapan Kolum M (cth: 0005441 → 5441)</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.extractSeksyenColNToO}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          extractSeksyenColNToO: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span>Padam &apos;Seksyen ...&apos; di Kolum N &amp; tulis ke Kolum O</span>
+                  </label>
                 </div>
 
                 <span className="font-mono text-xs text-slate-500">
@@ -973,6 +1012,10 @@ export default function App() {
                 groups={filteredGroups}
                 analysis={analysis}
                 maxRecordsPerFile={config.maxRecordsPerFile}
+                transformOptions={{
+                  stripLeadingZerosColM: config.stripLeadingZerosColM,
+                  extractSeksyenColNToO: config.extractSeksyenColNToO,
+                }}
                 onPreviewChunk={handlePreviewChunk}
               />
             ) : activeTab === 'bil-log' ? (
@@ -989,6 +1032,10 @@ export default function App() {
                 selectedPicKey={selectedPicKey}
                 selectedChunkId={selectedChunkId}
                 picColumnIndex={config.picColumnIndex}
+                transformOptions={{
+                  stripLeadingZerosColM: config.stripLeadingZerosColM,
+                  extractSeksyenColNToO: config.extractSeksyenColNToO,
+                }}
                 onSelectPic={setSelectedPicKey}
                 onSelectChunk={setSelectedChunkId}
               />

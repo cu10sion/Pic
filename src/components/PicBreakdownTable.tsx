@@ -10,9 +10,11 @@ import {
 } from 'lucide-react';
 import {
   PicGroup,
+  RowTransformOptions,
   SheetAnalysis,
   SplitFileChunk,
   buildSplitWorkbookBytes,
+  formatGroupFileRange,
   generatePicZipBlob,
   triggerDownloadBlob,
 } from '../utils/excelSplitter';
@@ -21,6 +23,7 @@ interface PicBreakdownTableProps {
   groups: PicGroup[];
   analysis: SheetAnalysis;
   maxRecordsPerFile: number;
+  transformOptions: RowTransformOptions;
   onPreviewChunk: (picKey: string, chunkId: string) => void;
 }
 
@@ -28,6 +31,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
   groups,
   analysis,
   maxRecordsPerFile,
+  transformOptions,
   onPreviewChunk,
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>(() => {
@@ -58,7 +62,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
   };
 
   const handleDownloadSingleChunk = async (chunk: SplitFileChunk) => {
-    const bytes = await buildSplitWorkbookBytes(analysis, chunk);
+    const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
     const blob = new Blob([bytes.buffer as ArrayBuffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
@@ -66,7 +70,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
   };
 
   const handleDownloadPicZip = async (group: PicGroup) => {
-    const blob = await generatePicZipBlob(analysis, group);
+    const blob = await generatePicZipBlob(analysis, group, transformOptions);
     triggerDownloadBlob(blob, `${group.safePicName}.zip`);
   };
 
@@ -164,7 +168,16 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                     </td>
 
                     <td className="py-2.5 px-3 align-middle font-mono text-xs tabular-nums text-slate-600">
-                      {breakdownText}
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-slate-800">
+                          {formatGroupFileRange(group)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {group.chunks.length > 8
+                            ? `${group.chunks.length} fail (maks ${maxRecordsPerFile} rekod/fail)`
+                            : breakdownText}
+                        </div>
+                      </div>
                     </td>
 
                     <td className="py-2.5 pl-3 pr-4 text-right align-middle">
@@ -293,6 +306,23 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
               );
             })}
           </tbody>
+          <tfoot className="border-t-2 border-slate-200 bg-slate-50 text-xs font-semibold text-slate-900">
+            <tr>
+              <td className="py-3 pl-4 pr-2" />
+              <td className="py-3 px-3">
+                Jumlah ({groups.length} orang / PIC)
+              </td>
+              <td className="py-3 px-3 text-right font-mono tabular-nums">
+                {groups.reduce((acc, g) => acc + g.totalRecords, 0).toLocaleString('ms-MY')}
+              </td>
+              <td className="py-3 px-3 text-right font-mono tabular-nums text-teal-800">
+                {groups.reduce((acc, g) => acc + g.chunks.length, 0).toLocaleString('ms-MY')}
+              </td>
+              <td className="py-3 px-3 text-slate-500 font-normal" colSpan={3}>
+                Ringkasan jumlah fail &amp; jumlah data diterima setiap individu
+              </td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>

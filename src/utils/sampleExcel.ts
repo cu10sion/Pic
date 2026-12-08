@@ -13,6 +13,15 @@ const NEGERI_LIST = ['Selangor', 'Johor', 'Pulau Pinang', 'Perak', 'Sabah', 'Sar
 const KATEGORI_LIST = ['Permohonan Baru', 'Pembaharuan', 'Semakan Teknikal', 'Kelulusan Khas'];
 const STATUS_LIST = ['Dalam Proses', 'Menunggu Dokumen', 'Disahkan', 'Tindakan Susulan'];
 
+const BANDAR_SEKSYEN_LIST = [
+  'Bandar Butterworth Seksyen 5',
+  'Bandar George Town Seksyen 11W',
+  'Bandar Bukit Mertajam Seksyen',
+  'Mukim 12',
+  'Bandar Kulim Seksyen 3',
+  'Mukim Sungai Petani',
+];
+
 export async function createSampleWorkbookFile(): Promise<File> {
   const headers = [
     'No. Rujukan',        // A
@@ -27,9 +36,9 @@ export async function createSampleWorkbookFile(): Promise<File> {
     'Kategori',           // J
     'Jenis Permohonan',   // K
     'Sub-Unit',           // L
-    'Nilai (RM)',         // M
-    'Tempoh (Hari)',      // N
-    'Keutamaan',          // O
+    'No. Lot',            // M
+    'Bandar / Mukim',     // N
+    'Seksyen',            // O
     'Tarikh Sasaran',     // P
     'Status Semasa',      // Q
     'Catatan Awal',       // R
@@ -46,7 +55,7 @@ export async function createSampleWorkbookFile(): Promise<File> {
 
   ws.columns = headers.map((h, idx) => ({
     key: `col_${idx}`,
-    width: Math.max(14, h.length + 5),
+    width: idx === 13 ? 30 : Math.max(14, h.length + 5),
   }));
 
   const headerRow = ws.addRow(headers);
@@ -96,7 +105,8 @@ export async function createSampleWorkbookFile(): Promise<File> {
     const regDate = new Date(Date.UTC(2026, seq % 11, (seq % 27) + 1));
     const targetDate = new Date(Date.UTC(2026, (seq + 1) % 11, (seq % 26) + 2));
     const updateDate = new Date(Date.UTC(2026, 11, (seq % 20) + 1));
-    const nilai = Number(((seq * 145.5) % 8500 + 250).toFixed(2));
+    const noLot = String(5440 + seq).padStart(7, '0');
+    const bandarMukim = BANDAR_SEKSYEN_LIST[seq % BANDAR_SEKSYEN_LIST.length];
 
     const row = ws.addRow([
       `REF-2026-${String(seq).padStart(4, '0')}`,
@@ -111,9 +121,9 @@ export async function createSampleWorkbookFile(): Promise<File> {
       kategori,
       seq % 2 === 0 ? 'Atas Talian' : 'Kaunter',
       `Unit ${String.fromCharCode(65 + (seq % 4))}`,
-      nilai,
-      (seq % 14) + 3,
-      seq % 5 === 0 ? 'Tinggi' : 'Normal',
+      noLot,
+      bandarMukim,
+      '',
       targetDate,
       status,
       seq % 4 === 0 ? 'Perlu pengesahan lanjut' : '-',
@@ -138,10 +148,9 @@ export async function createSampleWorkbookFile(): Promise<File> {
         cell.numFmt = 'dd/mm/yyyy';
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
       } else if (colNumber === 13) {
-        cell.numFmt = '#,##0.00';
-        cell.alignment = { vertical: 'middle', horizontal: 'right' };
-      } else if (colNumber === 14) {
-        cell.numFmt = '0';
+        cell.numFmt = '@';
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      } else if (colNumber === 15) {
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
       } else if (colNumber === 19) {
         cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F766E' } };

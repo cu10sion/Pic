@@ -3,9 +3,11 @@ import { Download } from 'lucide-react';
 import {
   COLUMN_LETTERS_A_TO_V,
   PicGroup,
+  RowTransformOptions,
   SheetAnalysis,
   SplitFileChunk,
   buildSplitWorkbookBytes,
+  getTransformedRowDisplayValues,
   triggerDownloadBlob,
 } from '../utils/excelSplitter';
 
@@ -15,6 +17,7 @@ interface DataPreviewTableProps {
   selectedPicKey: string;
   selectedChunkId: string;
   picColumnIndex: number;
+  transformOptions: RowTransformOptions;
   onSelectPic: (picKey: string) => void;
   onSelectChunk: (chunkId: string) => void;
 }
@@ -25,6 +28,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
   selectedPicKey,
   selectedChunkId,
   picColumnIndex,
+  transformOptions,
   onSelectPic,
   onSelectChunk,
 }) => {
@@ -41,7 +45,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
   }
 
   const handleDownloadActiveChunk = async () => {
-    const bytes = await buildSplitWorkbookBytes(analysis, activeChunk);
+    const bytes = await buildSplitWorkbookBytes(analysis, activeChunk, transformOptions);
     const blob = new Blob([bytes.buffer as ArrayBuffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
@@ -156,44 +160,46 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 bg-white">
-              {activeChunk.rows.map((row, idx) => (
-                <tr key={`${row.sourceRowNumber}-${idx}`} className="hover:bg-slate-50/80">
-                  <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-2.5 py-2 text-center font-mono text-[11px] tabular-nums text-slate-400">
-                    {idx + 1}
-                  </td>
-                  <td
-                    className="sticky left-12 z-10 border-r border-slate-300 bg-white px-2.5 py-2 text-center font-mono text-[11px] font-semibold tabular-nums text-teal-800"
-                    title={`Baris Excel asal: ${row.sourceRowNumber}`}
-                  >
-                    {row.sourceRecordNumber}
-                  </td>
-                  {COLUMN_LETTERS_A_TO_V.map((letter, colIdx) => {
-                    const isPicCol = colIdx === picColumnIndex;
-                    const isOverwrittenPic =
-                      isPicCol &&
-                      activeChunk.writePicToColumnIndex !== undefined &&
-                      colIdx === activeChunk.writePicToColumnIndex;
-                    const val = isOverwrittenPic
-                      ? activeChunk.picDisplayName
-                      : row.displayValues[colIdx] || '';
-                    return (
-                      <td
-                        key={letter}
-                        className={`border-r border-slate-100 px-3 py-2 whitespace-nowrap ${
-                          isPicCol
-                            ? 'bg-teal-50/30 font-medium text-teal-950'
-                            : 'text-slate-700'
-                        }`}
-                        title={val}
-                      >
-                        <div className="max-w-[220px] truncate">
-                          {val !== '' ? val : <span className="text-slate-300">—</span>}
-                        </div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+              {activeChunk.rows.map((row, idx) => {
+                const displayVals = getTransformedRowDisplayValues(
+                  row,
+                  transformOptions,
+                  activeChunk.writePicToColumnIndex,
+                  activeChunk.picDisplayName
+                );
+                return (
+                  <tr key={`${row.sourceRowNumber}-${idx}`} className="hover:bg-slate-50/80">
+                    <td className="sticky left-0 z-10 border-r border-slate-200 bg-white px-2.5 py-2 text-center font-mono text-[11px] tabular-nums text-slate-400">
+                      {idx + 1}
+                    </td>
+                    <td
+                      className="sticky left-12 z-10 border-r border-slate-300 bg-white px-2.5 py-2 text-center font-mono text-[11px] font-semibold tabular-nums text-teal-800"
+                      title={`Baris Excel asal: ${row.sourceRowNumber}`}
+                    >
+                      {row.sourceRecordNumber}
+                    </td>
+                    {COLUMN_LETTERS_A_TO_V.map((letter, colIdx) => {
+                      const isPicCol = colIdx === picColumnIndex;
+                      const val = displayVals[colIdx] || '';
+                      return (
+                        <td
+                          key={letter}
+                          className={`border-r border-slate-100 px-3 py-2 whitespace-nowrap ${
+                            isPicCol
+                              ? 'bg-teal-50/30 font-medium text-teal-950'
+                              : 'text-slate-700'
+                          }`}
+                          title={val}
+                        >
+                          <div className="max-w-[220px] truncate">
+                            {val !== '' ? val : <span className="text-slate-300">—</span>}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
