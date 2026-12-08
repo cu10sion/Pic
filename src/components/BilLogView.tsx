@@ -210,7 +210,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                     {group.bilSummary}
                   </p>
 
-                  <div className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50">
+                  <div className="mt-3 max-h-[380px] overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/50">
                     {group.chunks.map((chunk) => (
                       <div
                         key={chunk.id}
@@ -232,9 +232,11 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                               {chunk.recordCount} rekod (Julat Bil: {chunk.bilSummary})
                             </span>
                           </div>
-                          <p className="font-mono text-[11px] tabular-nums text-slate-600 break-words">
-                            No. Bil: {chunk.bilList.join(', ')}
-                          </p>
+                          {chunk.bilList.length <= 60 && (
+                            <p className="font-mono text-[11px] tabular-nums text-slate-600 break-words">
+                              No. Bil: {chunk.bilList.join(', ')}
+                            </p>
+                          )}
                         </div>
                       </div>
                     ))}

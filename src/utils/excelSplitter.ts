@@ -11,6 +11,8 @@ export const COLUMN_LETTERS_A_TO_V = Array.from({ length: COLUMN_COUNT_A_TO_V },
 );
 
 export type ZipStructureMode = 'pic-zips' | 'pic-folders' | 'flat';
+export type SplitStrategyMode = 'by-pic-column' | 'equal-individuals' | 'sequential-batches';
+export type EqualDistributionMethod = 'blocks-of-50' | 'equal-records';
 
 export interface CellSnapshot {
   value: ExcelJS.CellValue;
@@ -83,6 +85,7 @@ export interface SplitFileChunk {
   bilSummary: string; // Compact range string e.g. "1–3, 5, 8–10"
   excelRowSummary: string; // Compact Excel row numbers e.g. "2–4, 6, 9–11"
   rows: ParsedRow[];
+  writePicToColumnIndex?: number; // If set, writes picDisplayName into this 0-based column in exported file
 }
 
 export interface PicGroup {
@@ -126,6 +129,47 @@ export interface SplitConfig {
   caseInsensitivePic: boolean;
   zipStructureMode: ZipStructureMode;
   includeAllocationReport: boolean;
+  splitStrategy: SplitStrategyMode;
+  individualNamesText: string;
+  equalDistributionMethod: EqualDistributionMethod;
+  writeAssignedNameToPicColumn: boolean;
+}
+
+export function parseIndividualNames(text: string): string[] {
+  const rawParts = text
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const name of rawParts) {
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(name);
+    }
+  }
+  return unique;
+}
+
+export function extractUniquePicsFromSheet(
+  analysis: SheetAnalysis,
+  picColumnIndex: number,
+  caseInsensitive: boolean
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const row of analysis.dataRows) {
+    const val = (row.displayValues[picColumnIndex] || '').trim();
+    if (!val) continue;
+    const key = caseInsensitive ? val.toLowerCase() : val;
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(val);
+    }
+  }
+  return result;
 }
 
 export function formatNumberRanges(numbers: number[]): string {
@@ -430,13 +474,239 @@ export function analyzeSheet(
   };
 }
 
+function buildGroupFromSlices(
+  key: string,
+  picDisplayName: string,
+  uniqueSafeName: string,
+  isBlankPic: boolean,
+  rowSlices: ParsedRow[][],
+  zipStructureMode: ZipStructureMode,
+  writePicToColumnIndex: number | undefined,
+  allocationLog: BilAllocationEntry[]
+): PicGroup {
+  const totalParts = rowSlices.length;
+  const padWidth = totalParts >= 10 ? String(totalParts).length : 1;
+  const chunks: SplitFileChunk[] = [];
+  let cumulativeIndex = 0;
+  const allRows: ParsedRow[] = [];
+
+  for (let partIdx = 0; partIdx < totalParts; partIdx++) {
+    const sliceRows = rowSlices[partIdx];
+    const partNumber = partIdx + 1;
+    const partLabel = String(partNumber).padStart(padWidth, '0');
+    const fileName =
+      totalParts === 1
+        ? `${uniqueSafeName}.xlsx`
+        : `${uniqueSafeName}_Fail_${partLabel}.xlsx`;
+
+    const bilList = sliceRows.map((r) => r.sourceRecordNumber);
+    const excelRowList = sliceRows.map((r) => r.sourceRowNumber);
+    const startRecordIndex = cumulativeIndex + 1;
+    const endRecordIndex = cumulativeIndex + sliceRows.length;
+    cumulativeIndex = endRecordIndex;
+
+    for (let i = 0; i < sliceRows.length; i++) {
+      const row = sliceRows[i];
+      allRows.push(row);
+      allocationLog.push({
+        bilNumber: row.sourceRecordNumber,
+        excelRowNumber: row.sourceRowNumber,
+        colAValue: row.displayValues[0] || '',
+        picDisplayName,
+        isBlankPic,
+        fileName,
+        partNumber,
+        totalParts,
+        recordInFile: i + 1,
+      });
+    }
+
+    chunks.push({
+      id: `${key}__part_${partNumber}`,
+      picDisplayName,
+      safePicName: uniqueSafeName,
+      partNumber,
+      totalParts,
+      fileName,
+      folderPath:
+        zipStructureMode === 'pic-zips'
+          ? `${uniqueSafeName}.zip/${fileName}`
+          : zipStructureMode === 'pic-folders'
+          ? `${uniqueSafeName}/${fileName}`
+          : fileName,
+      recordCount: sliceRows.length,
+      startRecordIndex,
+      endRecordIndex,
+      bilList,
+      bilSummary: formatNumberRanges(bilList),
+      excelRowSummary: formatNumberRanges(excelRowList),
+      rows: sliceRows,
+      writePicToColumnIndex,
+    });
+  }
+
+  const groupBilList = allRows.map((r) => r.sourceRecordNumber);
+  const groupExcelRows = allRows.map((r) => r.sourceRowNumber);
+
+  return {
+    key,
+    picDisplayName,
+    safePicName: uniqueSafeName,
+    isBlankPic,
+    totalRecords: allRows.length,
+    bilList: groupBilList,
+    bilSummary: formatNumberRanges(groupBilList),
+    excelRowSummary: formatNumberRanges(groupExcelRows),
+    chunks,
+  };
+}
+
 export function groupAndSplitRecords(
   analysis: SheetAnalysis,
   config: SplitConfig
 ): SplitSummary {
   const maxPerFile = Math.max(1, Math.floor(config.maxRecordsPerFile || DEFAULT_MAX_RECORDS_PER_FILE));
   const picCol = Math.max(0, Math.min(COLUMN_COUNT_A_TO_V - 1, config.picColumnIndex));
+  const allocationLog: BilAllocationEntry[] = [];
 
+  if (config.splitStrategy === 'sequential-batches') {
+    const totalRecords = analysis.dataRows.length;
+    const totalParts = Math.max(1, Math.ceil(totalRecords / maxPerFile));
+    const slices: ParsedRow[][] = [];
+    for (let i = 0; i < totalRecords; i += maxPerFile) {
+      slices.push(analysis.dataRows.slice(i, i + maxPerFile));
+    }
+
+    const groups: PicGroup[] = slices.length > 0
+      ? [
+          buildGroupFromSlices(
+            '__ALL_DATA__',
+            'Semua Rekod',
+            'Data_Pecahan',
+            false,
+            slices,
+            config.zipStructureMode,
+            undefined,
+            allocationLog
+          ),
+        ]
+      : [];
+
+    allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
+    return {
+      totalRecords,
+      totalPics: groups.length,
+      totalFiles: totalRecords > 0 ? totalParts : 0,
+      picsOverLimit: totalRecords > maxPerFile ? 1 : 0,
+      blankPicRecords: 0,
+      groups,
+      allocationLog,
+    };
+  }
+
+  if (config.splitStrategy === 'equal-individuals') {
+    const individuals = parseIndividualNames(config.individualNamesText);
+    const totalRecords = analysis.dataRows.length;
+
+    if (individuals.length === 0 || totalRecords === 0) {
+      return {
+        totalRecords,
+        totalPics: 0,
+        totalFiles: 0,
+        picsOverLimit: 0,
+        blankPicRecords: 0,
+        groups: [],
+        allocationLog: [],
+      };
+    }
+
+    const usedSafeNames = new Map<string, number>();
+    const writeColIdx = config.writeAssignedNameToPicColumn ? picCol : undefined;
+    const count = individuals.length;
+
+    const slicesPerPerson: ParsedRow[][][] = Array.from({ length: count }, () => []);
+
+    if (config.equalDistributionMethod === 'blocks-of-50') {
+      // Slice entire dataset sequentially into blocks of maxPerFile (e.g. 50, 50, ..., remainder)
+      const allBlocks: ParsedRow[][] = [];
+      for (let i = 0; i < totalRecords; i += maxPerFile) {
+        allBlocks.push(analysis.dataRows.slice(i, i + maxPerFile));
+      }
+
+      // Distribute blocks as evenly as possible in order across the individuals
+      const totalBlocks = allBlocks.length;
+      const baseBlocks = Math.floor(totalBlocks / count);
+      const extraBlocks = totalBlocks % count;
+      let blockCursor = 0;
+
+      for (let personIdx = 0; personIdx < count; personIdx++) {
+        const takeBlocks = baseBlocks + (personIdx < extraBlocks ? 1 : 0);
+        if (takeBlocks > 0) {
+          slicesPerPerson[personIdx] = allBlocks.slice(blockCursor, blockCursor + takeBlocks);
+          blockCursor += takeBlocks;
+        }
+      }
+    } else {
+      // Equalize total records first, then split each individual's allocation by maxPerFile
+      const baseRecords = Math.floor(totalRecords / count);
+      const extraRecords = totalRecords % count;
+      let recordCursor = 0;
+
+      for (let personIdx = 0; personIdx < count; personIdx++) {
+        const takeCount = baseRecords + (personIdx < extraRecords ? 1 : 0);
+        if (takeCount > 0) {
+          const personRows = analysis.dataRows.slice(recordCursor, recordCursor + takeCount);
+          recordCursor += takeCount;
+          const personSlices: ParsedRow[][] = [];
+          for (let i = 0; i < personRows.length; i += maxPerFile) {
+            personSlices.push(personRows.slice(i, i + maxPerFile));
+          }
+          slicesPerPerson[personIdx] = personSlices;
+        }
+      }
+    }
+
+    const groups: PicGroup[] = [];
+    for (let personIdx = 0; personIdx < count; personIdx++) {
+      const personSlices = slicesPerPerson[personIdx];
+      if (personSlices.length === 0) continue;
+
+      const name = individuals[personIdx];
+      const baseSafe = sanitizeFileNamePart(name);
+      const seenCount = usedSafeNames.get(baseSafe.toLowerCase()) || 0;
+      usedSafeNames.set(baseSafe.toLowerCase(), seenCount + 1);
+      const uniqueSafeName = seenCount === 0 ? baseSafe : `${baseSafe}_${seenCount + 1}`;
+
+      groups.push(
+        buildGroupFromSlices(
+          `ind_${personIdx}_${name}`,
+          name,
+          uniqueSafeName,
+          false,
+          personSlices,
+          config.zipStructureMode,
+          writeColIdx,
+          allocationLog
+        )
+      );
+    }
+
+    allocationLog.sort((a, b) => a.bilNumber - b.bilNumber);
+    const totalFiles = groups.reduce((sum, g) => sum + g.chunks.length, 0);
+    const picsOverLimit = groups.filter((g) => g.totalRecords > maxPerFile).length;
+
+    return {
+      totalRecords,
+      totalPics: groups.length,
+      totalFiles,
+      picsOverLimit,
+      blankPicRecords: 0,
+      groups,
+      allocationLog,
+    };
+  }
+
+  // Default: 'by-pic-column' (group by existing values in Column S)
   const groupMap = new Map<
     string,
     {
@@ -476,7 +746,6 @@ export function groupAndSplitRecords(
 
   const usedSafeNames = new Map<string, number>();
   const rawGroups = Array.from(groupMap.values());
-  const allocationLog: BilAllocationEntry[] = [];
 
   const groups: PicGroup[] = rawGroups.map((grp) => {
     const baseSafe = grp.isBlankPic ? 'Tiada_PIC' : sanitizeFileNamePart(grp.picDisplayName);
@@ -484,77 +753,21 @@ export function groupAndSplitRecords(
     usedSafeNames.set(baseSafe.toLowerCase(), count + 1);
     const uniqueSafeName = count === 0 ? baseSafe : `${baseSafe}_${count + 1}`;
 
-    const totalRecords = grp.rows.length;
-    const totalParts = Math.ceil(totalRecords / maxPerFile);
-    const padWidth = totalParts >= 10 ? String(totalParts).length : 1;
-
-    const chunks: SplitFileChunk[] = [];
-    for (let partIdx = 0; partIdx < totalParts; partIdx++) {
-      const start = partIdx * maxPerFile;
-      const end = Math.min(start + maxPerFile, totalRecords);
-      const partNumber = partIdx + 1;
-      const partLabel = String(partNumber).padStart(padWidth, '0');
-      const fileName =
-        totalParts === 1
-          ? `${uniqueSafeName}.xlsx`
-          : `${uniqueSafeName}_Fail_${partLabel}.xlsx`;
-
-      const sliceRows = grp.rows.slice(start, end);
-      const bilList = sliceRows.map((r) => r.sourceRecordNumber);
-      const excelRowList = sliceRows.map((r) => r.sourceRowNumber);
-
-      for (let i = 0; i < sliceRows.length; i++) {
-        const row = sliceRows[i];
-        allocationLog.push({
-          bilNumber: row.sourceRecordNumber,
-          excelRowNumber: row.sourceRowNumber,
-          colAValue: row.displayValues[0] || '',
-          picDisplayName: grp.picDisplayName,
-          isBlankPic: grp.isBlankPic,
-          fileName,
-          partNumber,
-          totalParts,
-          recordInFile: i + 1,
-        });
-      }
-
-      chunks.push({
-        id: `${grp.key}__part_${partNumber}`,
-        picDisplayName: grp.picDisplayName,
-        safePicName: uniqueSafeName,
-        partNumber,
-        totalParts,
-        fileName,
-        folderPath:
-          config.zipStructureMode === 'pic-zips'
-            ? `${uniqueSafeName}.zip/${fileName}`
-            : config.zipStructureMode === 'pic-folders'
-            ? `${uniqueSafeName}/${fileName}`
-            : fileName,
-        recordCount: end - start,
-        startRecordIndex: start + 1,
-        endRecordIndex: end,
-        bilList,
-        bilSummary: formatNumberRanges(bilList),
-        excelRowSummary: formatNumberRanges(excelRowList),
-        rows: sliceRows,
-      });
+    const rowSlices: ParsedRow[][] = [];
+    for (let i = 0; i < grp.rows.length; i += maxPerFile) {
+      rowSlices.push(grp.rows.slice(i, i + maxPerFile));
     }
 
-    const groupBilList = grp.rows.map((r) => r.sourceRecordNumber);
-    const groupExcelRows = grp.rows.map((r) => r.sourceRowNumber);
-
-    return {
-      key: grp.key,
-      picDisplayName: grp.picDisplayName,
-      safePicName: uniqueSafeName,
-      isBlankPic: grp.isBlankPic,
-      totalRecords,
-      bilList: groupBilList,
-      bilSummary: formatNumberRanges(groupBilList),
-      excelRowSummary: formatNumberRanges(groupExcelRows),
-      chunks,
-    };
+    return buildGroupFromSlices(
+      grp.key,
+      grp.picDisplayName,
+      uniqueSafeName,
+      grp.isBlankPic,
+      rowSlices,
+      config.zipStructureMode,
+      undefined,
+      allocationLog
+    );
   });
 
   groups.sort((a, b) => {
@@ -610,10 +823,12 @@ export async function buildSplitWorkbookBytes(
     }
   }
 
+  const headerCount = analysis.headerRows.length;
   const allRows = [...analysis.headerRows, ...chunk.rows];
 
   for (let idx = 0; idx < allRows.length; idx++) {
     const srcRow = allRows[idx];
+    const isHeaderRow = idx < headerCount;
     const targetRowNum = idx + 1;
     const outRow = outWs.getRow(targetRowNum);
 
@@ -623,10 +838,21 @@ export async function buildSplitWorkbookBytes(
 
     for (let c = 1; c <= COLUMN_COUNT_A_TO_V; c++) {
       const snap = srcRow.cells[c - 1];
-      if (!snap) continue;
+      const isAssignedPicCol =
+        !isHeaderRow &&
+        chunk.writePicToColumnIndex !== undefined &&
+        c === chunk.writePicToColumnIndex + 1;
+
+      if (!snap && !isAssignedPicCol) continue;
+
       const outCell = outRow.getCell(c);
-      outCell.value = cloneCellValueForExport(snap.value);
-      if (snap.style && Object.keys(snap.style).length > 0) {
+      if (isAssignedPicCol) {
+        outCell.value = chunk.picDisplayName;
+      } else if (snap) {
+        outCell.value = cloneCellValueForExport(snap.value);
+      }
+
+      if (snap && snap.style && Object.keys(snap.style).length > 0) {
         outCell.style = deepClone(snap.style);
       }
     }
@@ -662,7 +888,6 @@ export async function buildAllocationReportBytes(
 ): Promise<Uint8Array> {
   const wb = new ExcelJS.Workbook();
 
-  // Sheet 1: Ringkasan Agihan Mengikut PIC & Pecahan Fail
   const wsSummary = wb.addWorksheet('Ringkasan_Bil_PIC', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
@@ -678,7 +903,7 @@ export async function buildAllocationReportBytes(
   ];
 
   const summaryHeader = wsSummary.addRow([
-    'Nama PIC',
+    'Nama PIC / Individu',
     'Jumlah Rekod',
     'Bilangan Fail',
     'Nama Fail Excel',
@@ -701,6 +926,10 @@ export async function buildAllocationReportBytes(
 
   for (const group of summary.groups) {
     for (const chunk of group.chunks) {
+      const bilListText =
+        chunk.bilList.length > 500
+          ? `${chunk.bilSummary} (${chunk.bilList.length} rekod)`
+          : chunk.bilList.join(', ');
       const row = wsSummary.addRow([
         group.picDisplayName,
         group.totalRecords,
@@ -708,7 +937,7 @@ export async function buildAllocationReportBytes(
         chunk.fileName,
         chunk.recordCount,
         chunk.bilSummary,
-        chunk.bilList.join(', '),
+        bilListText,
       ]);
       row.eachCell((cell, colNum) => {
         cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
@@ -727,7 +956,6 @@ export async function buildAllocationReportBytes(
     }
   }
 
-  // Sheet 2: Log Terperinci Setiap No. Bil Data Asal
   const wsLog = wb.addWorksheet('Log_Terperinci_Bil', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
@@ -746,7 +974,7 @@ export async function buildAllocationReportBytes(
     'Bil Data Asal',
     'Baris Excel Asal',
     `Kolum A (${colAHeader})`,
-    'Nama PIC',
+    'Nama PIC / Individu',
     'Fail Excel Diterima',
     'Susunan Dalam Fail',
   ]);
@@ -796,9 +1024,13 @@ export async function generatePicZipBlob(
   group: PicGroup
 ): Promise<Blob> {
   const zip = new JSZip();
-  for (const chunk of group.chunks) {
+  for (let i = 0; i < group.chunks.length; i++) {
+    const chunk = group.chunks[i];
     const bytes = await buildSplitWorkbookBytes(analysis, chunk);
     zip.file(chunk.fileName, bytes);
+    if ((i + 1) % 6 === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   }
   return zip.generateAsync({
     type: 'blob',
@@ -837,7 +1069,7 @@ export async function generateAllZipBlob(
         if (onProgress) {
           onProgress(completed, total, `${group.safePicName}.zip → ${chunk.fileName}`);
         }
-        if (completed % 6 === 0) {
+        if (completed % 5 === 0) {
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
       }
@@ -864,7 +1096,7 @@ export async function generateAllZipBlob(
         onProgress(completed, total, chunk.fileName);
       }
 
-      if ((i + 1) % 6 === 0) {
+      if ((i + 1) % 5 === 0) {
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }

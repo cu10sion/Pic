@@ -197,10 +197,12 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
                           <div className="min-w-0 flex-1">
                             <span className="font-semibold text-slate-800">
-                              Semua Bil Data Asal ({group.totalRecords} rekod):{' '}
+                              Semua Bil Data Asal ({group.totalRecords.toLocaleString('ms-MY')} rekod):{' '}
                             </span>
                             <span className="font-mono tabular-nums text-slate-700 break-words">
-                              {group.bilList.join(', ')}
+                              {group.bilList.length > 150
+                                ? `Julat Bil ${group.bilSummary}`
+                                : group.bilList.join(', ')}
                             </span>
                           </div>
                           <button
@@ -208,7 +210,11 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                             onClick={() =>
                               handleCopyBil(
                                 `grp-${group.key}`,
-                                `${group.picDisplayName} (${group.totalRecords} rekod) - Bil: ${group.bilList.join(', ')}`
+                                `${group.picDisplayName} (${group.totalRecords} rekod) - Bil: ${
+                                  group.bilList.length > 500
+                                    ? group.bilSummary
+                                    : group.bilList.join(', ')
+                                }`
                               )
                             }
                             className="inline-flex min-h-[30px] items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
@@ -227,7 +233,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                           </button>
                         </div>
 
-                        <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+                        <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
                           {group.chunks.map((chunk) => (
                             <div
                               key={chunk.id}
@@ -252,7 +258,10 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                                   </span>
                                 </div>
                                 <p className="font-mono text-[11px] tabular-nums text-slate-600 break-words">
-                                  Bil Data Asal: {chunk.bilList.join(', ')}
+                                  Bil Data Asal:{' '}
+                                  {chunk.bilList.length > 60
+                                    ? chunk.bilSummary
+                                    : chunk.bilList.join(', ')}
                                 </p>
                               </div>
 

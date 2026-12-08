@@ -168,8 +168,14 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                     {row.sourceRecordNumber}
                   </td>
                   {COLUMN_LETTERS_A_TO_V.map((letter, colIdx) => {
-                    const val = row.displayValues[colIdx] || '';
                     const isPicCol = colIdx === picColumnIndex;
+                    const isOverwrittenPic =
+                      isPicCol &&
+                      activeChunk.writePicToColumnIndex !== undefined &&
+                      colIdx === activeChunk.writePicToColumnIndex;
+                    const val = isOverwrittenPic
+                      ? activeChunk.picDisplayName
+                      : row.displayValues[colIdx] || '';
                     return (
                       <td
                         key={letter}

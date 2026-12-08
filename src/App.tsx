@@ -11,13 +11,17 @@ import {
   COLUMN_LETTERS_A_TO_V,
   DEFAULT_MAX_RECORDS_PER_FILE,
   DEFAULT_PIC_COLUMN_INDEX,
+  EqualDistributionMethod,
   SplitConfig,
+  SplitStrategyMode,
   WorkbookData,
   ZipStructureMode,
   analyzeSheet,
   buildAllocationReportBytes,
+  extractUniquePicsFromSheet,
   generateAllZipBlob,
   groupAndSplitRecords,
+  parseIndividualNames,
   readExcelFile,
   triggerDownloadBlob,
 } from './utils/excelSplitter';
@@ -42,6 +46,10 @@ export default function App() {
     caseInsensitivePic: false,
     zipStructureMode: 'pic-zips',
     includeAllocationReport: true,
+    splitStrategy: 'by-pic-column',
+    individualNamesText: '',
+    equalDistributionMethod: 'blocks-of-50',
+    writeAssignedNameToPicColumn: true,
   });
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('summary');
@@ -423,7 +431,209 @@ export default function App() {
             </div>
 
             {/* Configuration Toolbar */}
-            <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
+            <div className="rounded-xl border border-slate-200 bg-white px-5 py-4 space-y-4">
+              {/* Split Strategy Selector */}
+              <div className="border-b border-slate-100 pb-4">
+                <p className="mb-2 text-xs font-semibold text-slate-700">
+                  Kaedah Pembahagian Data
+                </p>
+                <div className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => ({ ...prev, splitStrategy: 'by-pic-column' }))
+                    }
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      config.splitStrategy === 'by-pic-column'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Ikut Nama PIC Sedia Ada (Kolum {activePicColumnLetter})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => {
+                        const nextText =
+                          prev.individualNamesText.trim() === '' && analysis
+                            ? extractUniquePicsFromSheet(
+                                analysis,
+                                prev.picColumnIndex,
+                                prev.caseInsensitivePic
+                              ).join('\n')
+                            : prev.individualNamesText;
+                        return {
+                          ...prev,
+                          splitStrategy: 'equal-individuals',
+                          individualNamesText: nextText,
+                        };
+                      })
+                    }
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      config.splitStrategy === 'equal-individuals'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Agih Sama Banyak Kepada Senarai Individu (Had {config.maxRecordsPerFile}/fail)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfig((prev) => ({ ...prev, splitStrategy: 'sequential-batches' }))
+                    }
+                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      config.splitStrategy === 'sequential-batches'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Pecah Terus Ikut Had {config.maxRecordsPerFile} (Tanpa Nama PIC)
+                  </button>
+                </div>
+              </div>
+
+              {config.splitStrategy === 'equal-individuals' && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="individual-names-input"
+                      className="text-xs font-semibold text-slate-800"
+                    >
+                      Senarai Nama Individu (satu nama setiap baris, atau pisahkan dengan koma)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const names = extractUniquePicsFromSheet(
+                            analysis,
+                            config.picColumnIndex,
+                            config.caseInsensitivePic
+                          );
+                          setConfig((prev) => ({
+                            ...prev,
+                            individualNamesText: names.join('\n'),
+                          }));
+                        }}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Ambil Nama Dari Kolum {activePicColumnLetter}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            individualNamesText: [
+                              'Ahmad Faiz',
+                              'Siti Nurhaliza',
+                              'Muhammad Hafiz',
+                              'Nurul Aisyah',
+                              'Tan Wei Ming',
+                              'Priya Nair',
+                              'Hafizuddin',
+                              'Farah Nadia',
+                              'Daniel Lim',
+                              'Ainul Mardhiah',
+                            ].join('\n'),
+                          }))
+                        }
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Isi Contoh 10 Nama
+                      </button>
+                      {config.individualNamesText.trim() !== '' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setConfig((prev) => ({ ...prev, individualNamesText: '' }))
+                          }
+                          className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Kosongkan
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <textarea
+                    id="individual-names-input"
+                    rows={3}
+                    value={config.individualNamesText}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        individualNamesText: e.target.value,
+                      }))
+                    }
+                    placeholder={'Contoh:\nAhmad Faiz\nSiti Nurhaliza\nMuhammad Hafiz'}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="equal-method-select"
+                          className="text-xs font-medium text-slate-600 whitespace-nowrap"
+                        >
+                          Cara Agihan Sama Banyak:
+                        </label>
+                        <select
+                          id="equal-method-select"
+                          value={config.equalDistributionMethod}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              equalDistributionMethod: e.target.value as EqualDistributionMethod,
+                            }))
+                          }
+                          className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                        >
+                          <option value="blocks-of-50">
+                            Pecah blok {config.maxRecordsPerFile} dahulu, agih fail sama banyak
+                          </option>
+                          <option value="equal-records">
+                            Agih jumlah rekod sama rata dahulu, kemudian pecah {config.maxRecordsPerFile}
+                          </option>
+                        </select>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={config.writeAssignedNameToPicColumn}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              writeAssignedNameToPicColumn: e.target.checked,
+                            }))
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                        />
+                        <span>Tulis nama individu ke dalam Kolum {activePicColumnLetter} setiap fail</span>
+                      </label>
+                    </div>
+
+                    <span className="font-mono text-xs tabular-nums text-slate-600">
+                      {(() => {
+                        const names = parseIndividualNames(config.individualNamesText);
+                        if (names.length === 0) {
+                          return 'Masukkan sekurang-kurangnya 1 nama individu';
+                        }
+                        const avgFiles = (
+                          Math.ceil(analysis.dataRows.length / Math.max(1, config.maxRecordsPerFile)) /
+                          names.length
+                        ).toFixed(1);
+                        return `${names.length} individu · ~${avgFiles} fail seorang`;
+                      })()}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label
@@ -521,7 +731,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-3.5">
                 <div className="flex flex-wrap items-center gap-6">
                   <div className="flex items-center gap-2">
                     <label
@@ -547,20 +757,22 @@ export default function App() {
                     </select>
                   </div>
 
-                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={config.caseInsensitivePic}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          caseInsensitivePic: e.target.checked,
-                        }))
-                      }
-                      className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                    />
-                    <span>Abaikan huruf besar/kecil pada nama PIC</span>
-                  </label>
+                  {config.splitStrategy === 'by-pic-column' && (
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={config.caseInsensitivePic}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            caseInsensitivePic: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span>Abaikan huruf besar/kecil pada nama PIC</span>
+                    </label>
+                  )}
 
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                     <input
