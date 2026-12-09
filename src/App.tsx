@@ -115,7 +115,7 @@ export default function App() {
         data.workbook,
         firstSheet,
         config.headerRowNumber,
-        config
+        { ...config, picColumnIndex: COL_INDEX_S }
       );
       setWorkbookData(data);
       setSelectedSheet(firstSheet);

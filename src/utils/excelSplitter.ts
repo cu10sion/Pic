@@ -818,54 +818,32 @@ export function detectPicColumn(
   splitNamesText: string
 ): { columnIndex: number; foundTeamNames: boolean; hasAnyPicValues: boolean } {
   const allTeamNames = getOrderedTeamNames(rules, splitNamesText);
+  const safeColIdx =
+    preferredColIndex >= 0 && preferredColIndex < COLUMN_COUNT_A_TO_V
+      ? preferredColIndex
+      : COL_INDEX_S;
 
-  const countTeamMatches = (colIdx: number): number => {
-    let matches = 0;
-    for (const row of analysis.dataRows) {
-      const val = row.displayValues[colIdx] || '';
-      if (val && matchPicNameList(val, allTeamNames)) {
-        matches += 1;
-      }
-    }
-    return matches;
-  };
+  let nonBlankCount = 0;
+  let exactTeamMatches = 0;
 
-  if (allTeamNames.length > 0) {
-    if (countTeamMatches(preferredColIndex) > 0) {
-      return {
-        columnIndex: preferredColIndex,
-        foundTeamNames: true,
-        hasAnyPicValues: true,
-      };
-    }
-
-    let bestCol = preferredColIndex;
-    let bestCount = 0;
-    for (let colIdx = 0; colIdx < COLUMN_COUNT_A_TO_V; colIdx++) {
-      if (colIdx === preferredColIndex) continue;
-      const count = countTeamMatches(colIdx);
-      if (count > bestCount) {
-        bestCount = count;
-        bestCol = colIdx;
-      }
-    }
-    if (bestCount > 0) {
-      return {
-        columnIndex: bestCol,
-        foundTeamNames: true,
-        hasAnyPicValues: true,
-      };
+  for (const row of analysis.dataRows) {
+    const val = (row.displayValues[safeColIdx] || '').trim();
+    if (!val) continue;
+    nonBlankCount += 1;
+    if (allTeamNames.length > 0 && matchPicNameList(val, allTeamNames)) {
+      exactTeamMatches += 1;
     }
   }
 
-  const preferredHasValues = analysis.dataRows.some(
-    (r) => (r.displayValues[preferredColIndex] || '').trim() !== ''
-  );
+  // Only treat Kolum S as pre-assigned if a substantial portion of its non-blank values match the team PIC names
+  const foundTeamNames =
+    nonBlankCount > 0 &&
+    exactTeamMatches >= Math.min(nonBlankCount, Math.max(2, Math.ceil(nonBlankCount * 0.2)));
 
   return {
-    columnIndex: preferredColIndex,
-    foundTeamNames: false,
-    hasAnyPicValues: preferredHasValues,
+    columnIndex: safeColIdx,
+    foundTeamNames,
+    hasAnyPicValues: nonBlankCount > 0,
   };
 }
 
