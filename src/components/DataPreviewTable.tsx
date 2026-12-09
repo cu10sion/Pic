@@ -54,7 +54,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <label htmlFor="preview-pic-select" className="text-xs font-medium text-slate-600">
@@ -120,7 +120,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
         <div className="max-h-[560px] overflow-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead className="sticky top-0 z-10 bg-slate-100">
-              <tr className="border-b border-slate-200 text-[11px] font-mono font-semibold text-slate-500">
+              <tr className="border-b border-slate-200 font-mono text-[11px] font-semibold text-slate-500">
                 <th className="sticky left-0 z-20 w-12 border-r border-slate-200 bg-slate-100 px-2.5 py-1.5 text-center">
                   #
                 </th>
@@ -128,18 +128,18 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                   Bil Asal
                 </th>
                 {COLUMN_LETTERS_A_TO_V.map((letter, idx) => {
-                  const isTargetWriteCol =
-                    activeChunk.writePicToColumnIndex !== undefined &&
-                    idx === activeChunk.writePicToColumnIndex;
-                  const isSourceWriteCol =
-                    activeChunk.writeSourcePicToColumnIndex !== undefined &&
-                    idx === activeChunk.writeSourcePicToColumnIndex;
-                  const isPicCol = idx === picColumnIndex || isSourceWriteCol;
+                  const isPendaftarCol =
+                    activeChunk.writePendaftarColIndex !== undefined &&
+                    idx === activeChunk.writePendaftarColIndex;
+                  const isPicCol =
+                    idx === picColumnIndex ||
+                    (activeChunk.writeSourcePicColIndex !== undefined &&
+                      idx === activeChunk.writeSourcePicColIndex);
                   return (
                     <th
                       key={letter}
                       className={`min-w-[130px] border-r border-slate-200 px-3 py-1.5 text-center ${
-                        isTargetWriteCol
+                        isPendaftarCol
                           ? 'bg-emerald-100/80 text-emerald-900'
                           : isPicCol
                           ? 'bg-teal-100/80 text-teal-900'
@@ -147,11 +147,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                       }`}
                     >
                       Kolum {letter}
-                      {isTargetWriteCol
-                        ? ' (Pendaftar)'
-                        : isPicCol
-                        ? ' (PIC)'
-                        : ''}
+                      {isPendaftarCol ? ' (Pendaftar)' : isPicCol ? ' (PIC)' : ''}
                     </th>
                   );
                 })}
@@ -164,18 +160,18 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                   No. Bil
                 </th>
                 {analysis.columnHeaders.map((headerText, idx) => {
-                  const isTargetWriteCol =
-                    activeChunk.writePicToColumnIndex !== undefined &&
-                    idx === activeChunk.writePicToColumnIndex;
-                  const isSourceWriteCol =
-                    activeChunk.writeSourcePicToColumnIndex !== undefined &&
-                    idx === activeChunk.writeSourcePicToColumnIndex;
-                  const isPicCol = idx === picColumnIndex || isSourceWriteCol;
+                  const isPendaftarCol =
+                    activeChunk.writePendaftarColIndex !== undefined &&
+                    idx === activeChunk.writePendaftarColIndex;
+                  const isPicCol =
+                    idx === picColumnIndex ||
+                    (activeChunk.writeSourcePicColIndex !== undefined &&
+                      idx === activeChunk.writeSourcePicColIndex);
                   return (
                     <th
                       key={COLUMN_LETTERS_A_TO_V[idx]}
                       className={`border-r border-slate-200 px-3 py-2.5 whitespace-nowrap ${
-                        isTargetWriteCol
+                        isPendaftarCol
                           ? 'bg-emerald-50/70 text-emerald-950'
                           : isPicCol
                           ? 'bg-teal-50/70 text-teal-950'
@@ -194,10 +190,10 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                 const displayVals = getTransformedRowDisplayValues(
                   row,
                   transformOptions,
-                  activeChunk.writePicToColumnIndex,
-                  activeChunk.assignedPendaftarName || activeChunk.picDisplayName,
-                  activeChunk.writeSourcePicToColumnIndex,
-                  activeChunk.sourcePicLabel || activeChunk.picDisplayName
+                  activeChunk.writeSourcePicColIndex,
+                  activeChunk.sourcePicLabel,
+                  activeChunk.writePendaftarColIndex,
+                  activeChunk.assignedPendaftarName
                 );
                 return (
                   <tr key={`${row.sourceRowNumber}-${idx}`} className="hover:bg-slate-50/80">
@@ -211,16 +207,19 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                       {row.sourceRecordNumber}
                     </td>
                     {COLUMN_LETTERS_A_TO_V.map((letter, colIdx) => {
-                      const isPicCol = colIdx === picColumnIndex;
-                      const isTargetWriteCol =
-                        activeChunk.writePicToColumnIndex !== undefined &&
-                        colIdx === activeChunk.writePicToColumnIndex;
+                      const isPendaftarCol =
+                        activeChunk.writePendaftarColIndex !== undefined &&
+                        colIdx === activeChunk.writePendaftarColIndex;
+                      const isPicCol =
+                        colIdx === picColumnIndex ||
+                        (activeChunk.writeSourcePicColIndex !== undefined &&
+                          colIdx === activeChunk.writeSourcePicColIndex);
                       const val = displayVals[colIdx] || '';
                       return (
                         <td
                           key={letter}
                           className={`border-r border-slate-100 px-3 py-2 whitespace-nowrap ${
-                            isTargetWriteCol
+                            isPendaftarCol
                               ? 'bg-emerald-50/30 font-semibold text-emerald-950'
                               : isPicCol
                               ? 'bg-teal-50/30 font-medium text-teal-950'

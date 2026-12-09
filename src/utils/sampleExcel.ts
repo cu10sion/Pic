@@ -25,7 +25,7 @@ const BANDAR_SEKSYEN_LIST = [
 
 const HAKMILIK_LIST = ['Geran Mukim', 'Hakmilik Sementara', 'Pajakan Negeri', 'Geran Pajakan'];
 
-export async function createSampleWorkbookFile(): Promise<File> {
+export async function createSampleWorkbookFile(withPicColumn = true): Promise<File> {
   const headers = [
     'No. Rujukan',        // A
     'Tarikh Daftar',      // B
@@ -45,10 +45,10 @@ export async function createSampleWorkbookFile(): Promise<File> {
     'Jenis Hakmilik',     // P
     'Status Semasa',      // Q
     'Catatan Awal',       // R
-    'Nama PIC',           // S (Column S)
+    'Nama PIC',           // S (Kolum S)
     'Penyelia',           // T
     'Tarikh Kemaskini',   // U
-    'Nama Pendaftar',     // V (Column V)
+    'Nama Pendaftar',     // V (Kolum V)
   ];
 
   const wb = new ExcelJS.Workbook();
@@ -93,7 +93,7 @@ export async function createSampleWorkbookFile(): Promise<File> {
   const expandedPicPool: string[] = [];
   for (const item of SAMPLE_PICS) {
     for (let i = 0; i < item.count; i++) {
-      expandedPicPool.push(item.name);
+      expandedPicPool.push(withPicColumn ? item.name : '');
     }
   }
 
