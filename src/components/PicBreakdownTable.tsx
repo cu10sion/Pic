@@ -85,6 +85,8 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
     );
   }
 
+  const hasPendaftarCol = groups.some((g) => Boolean(g.assignedPendaftarName));
+
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
       <div className="overflow-x-auto">
@@ -93,6 +95,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
             <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
               <th className="w-10 py-3 pl-4 pr-2" aria-label="Kembangkan" />
               <th className="py-3 px-3">Nama PIC</th>
+              {hasPendaftarCol && <th className="py-3 px-3">Nama Pendaftar</th>}
               <th className="py-3 px-3 text-right">Jumlah Rekod</th>
               <th className="py-3 px-3 text-right">Bilangan Fail</th>
               <th className="py-3 px-3">Bil Data Asal Diterima</th>
@@ -140,7 +143,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                         >
                           {group.picDisplayName}
                         </span>
-                        {group.breakdownNote && (
+                        {group.breakdownNote && !hasPendaftarCol && (
                           <span className="text-[11px] text-slate-500">
                             {group.breakdownNote}
                           </span>
@@ -152,6 +155,20 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                         )}
                       </div>
                     </td>
+
+                    {hasPendaftarCol && (
+                      <td className="py-2.5 px-3 align-middle">
+                        <div className="font-semibold text-teal-800">
+                          {group.assignedPendaftarName || '—'}
+                        </div>
+                        {group.breakdownNote &&
+                          group.assignedPendaftarName?.includes(',') && (
+                            <div className="text-[11px] text-slate-500">
+                              {group.breakdownNote}
+                            </div>
+                          )}
+                      </td>
+                    )}
 
                     <td className="py-2.5 px-3 text-right align-middle font-mono tabular-nums font-medium text-slate-900">
                       {group.totalRecords.toLocaleString('ms-MY')}
@@ -211,7 +228,7 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
 
                   {isExpanded && (
                     <tr className="bg-slate-50/70">
-                      <td colSpan={7} className="px-4 py-3 pl-14">
+                      <td colSpan={hasPendaftarCol ? 8 : 7} className="px-4 py-3 pl-14">
                         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
                           <div className="min-w-0 flex-1">
                             <span className="font-semibold text-slate-800">
@@ -338,6 +355,9 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
               <td className="py-3 px-3">
                 Jumlah ({groups.length} orang / PIC)
               </td>
+              {hasPendaftarCol && (
+                <td className="py-3 px-3 text-teal-800">Don · Nawal · Zarif</td>
+              )}
               <td className="py-3 px-3 text-right font-mono tabular-nums">
                 {groups.reduce((acc, g) => acc + g.totalRecords, 0).toLocaleString('ms-MY')}
               </td>

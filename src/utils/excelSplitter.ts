@@ -1007,7 +1007,7 @@ function matchPicNameList(rawPic: string, candidateNames: string[]): boolean {
       if (!candClean) continue;
       if (lower === candClean) return true;
       const escaped = candClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const rx = new RegExp(`\\b${escaped}\\b`, 'i');
+      const rx = new RegExp(`(?:^|[^a-z])${escaped}(?:$|[^a-z])`, 'i');
       if (rx.test(trimmed)) return true;
     }
   }
@@ -1030,6 +1030,49 @@ export function sheetHasPendaftarMembers(
     if (matchPicNameList(rawVal, allNames)) return true;
   }
   return false;
+}
+
+export function detectPendaftarPicColumnIndex(
+  analysis: SheetAnalysis,
+  preferredColIndex: number,
+  rules: PendaftarRule[],
+  splitNamesText: string
+): { columnIndex: number; found: boolean } {
+  const allNames = [
+    ...rules.flatMap((r) => parseIndividualNames(r.memberNamesText)),
+    ...parseIndividualNames(splitNamesText),
+  ];
+  if (allNames.length === 0) {
+    return { columnIndex: preferredColIndex, found: false };
+  }
+
+  const countMatchesInCol = (colIdx: number): number => {
+    let matches = 0;
+    for (const row of analysis.dataRows) {
+      const rawVal = row.displayValues[colIdx] || '';
+      if (rawVal && matchPicNameList(rawVal, allNames)) {
+        matches += 1;
+      }
+    }
+    return matches;
+  };
+
+  if (countMatchesInCol(preferredColIndex) > 0) {
+    return { columnIndex: preferredColIndex, found: true };
+  }
+
+  let bestCol = preferredColIndex;
+  let bestCount = 0;
+  for (let colIdx = 0; colIdx < COLUMN_COUNT_A_TO_V; colIdx++) {
+    if (colIdx === preferredColIndex) continue;
+    const count = countMatchesInCol(colIdx);
+    if (count > bestCount) {
+      bestCount = count;
+      bestCol = colIdx;
+    }
+  }
+
+  return { columnIndex: bestCol, found: bestCount > 0 };
 }
 
 function sliceRowsToExactFileCount(
@@ -2149,7 +2192,7 @@ export async function buildAllocationReportBytes(
   const secBHeader = wsSummaryAll.addRow([
     'No.',
     'Nama PIC Asal',
-    'Agihan Kepada Pendaftar',
+    'Nama Pendaftar',
     'Jumlah Fail',
     'Jumlah Data',
     'Julat Fail Output',

@@ -23,12 +23,12 @@ import {
   ZipStructureMode,
   analyzeSheet,
   buildAllocationReportBytes,
+  detectPendaftarPicColumnIndex,
   extractUniquePicsFromSheet,
   generateAllZipBlob,
   groupAndSplitRecords,
   parseIndividualNames,
   readExcelFile,
-  sheetHasPendaftarMembers,
   triggerDownloadBlob,
 } from './utils/excelSplitter';
 import { createSampleWorkbookFile } from './utils/sampleExcel';
@@ -93,7 +93,7 @@ export default function App() {
       const data = await readExcelFile(file);
       const firstSheet = data.sheetNames[0];
       const firstAnalysis = analyzeSheet(data.workbook, firstSheet, config.headerRowNumber);
-      const hasTeamMembers = sheetHasPendaftarMembers(
+      const detected = detectPendaftarPicColumnIndex(
         firstAnalysis,
         config.picColumnIndex,
         config.pendaftarRules,
@@ -103,7 +103,8 @@ export default function App() {
       setSelectedSheet(firstSheet);
       setConfig((prev) => ({
         ...prev,
-        splitStrategy: hasTeamMembers ? 'pendaftar-grouping' : 'by-pic-column',
+        picColumnIndex: detected.columnIndex,
+        splitStrategy: detected.found ? 'pendaftar-grouping' : 'by-pic-column',
       }));
       setActiveTab('summary');
       setSearchQuery('');
@@ -915,7 +916,34 @@ export default function App() {
                   <select
                     id="sheet-select"
                     value={selectedSheet}
-                    onChange={(e) => setSelectedSheet(e.target.value)}
+                    onChange={(e) => {
+                      const nextSheet = e.target.value;
+                      setSelectedSheet(nextSheet);
+                      if (workbookData) {
+                        try {
+                          const nextAnalysis = analyzeSheet(
+                            workbookData.workbook,
+                            nextSheet,
+                            config.headerRowNumber
+                          );
+                          const detected = detectPendaftarPicColumnIndex(
+                            nextAnalysis,
+                            config.picColumnIndex,
+                            config.pendaftarRules,
+                            config.pendaftarSplitNamesText
+                          );
+                          if (detected.found) {
+                            setConfig((prev) => ({
+                              ...prev,
+                              picColumnIndex: detected.columnIndex,
+                              splitStrategy: 'pendaftar-grouping',
+                            }));
+                          }
+                        } catch {
+                          // Ignore sheet parse fallback
+                        }
+                      }
+                    }}
                     className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
                   >
                     {workbookData.sheetNames.map((name) => (
@@ -991,9 +1019,38 @@ export default function App() {
                     value={config.headerRowNumber}
                     onChange={(e) => {
                       const val = parseInt(e.target.value, 10);
+                      const nextHeaderRow = Number.isNaN(val) || val < 1 ? 1 : val;
+                      let detectedUpdate: {
+                        picColumnIndex?: number;
+                        splitStrategy?: 'pendaftar-grouping';
+                      } = {};
+                      if (workbookData && selectedSheet) {
+                        try {
+                          const nextAnalysis = analyzeSheet(
+                            workbookData.workbook,
+                            selectedSheet,
+                            nextHeaderRow
+                          );
+                          const detected = detectPendaftarPicColumnIndex(
+                            nextAnalysis,
+                            config.picColumnIndex,
+                            config.pendaftarRules,
+                            config.pendaftarSplitNamesText
+                          );
+                          if (detected.found) {
+                            detectedUpdate = {
+                              picColumnIndex: detected.columnIndex,
+                              splitStrategy: 'pendaftar-grouping',
+                            };
+                          }
+                        } catch {
+                          // Ignore sheet parse fallback
+                        }
+                      }
                       setConfig((prev) => ({
                         ...prev,
-                        headerRowNumber: Number.isNaN(val) || val < 1 ? 1 : val,
+                        headerRowNumber: nextHeaderRow,
+                        ...detectedUpdate,
                       }));
                     }}
                     className="mt-1.5 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm tabular-nums text-slate-900 focus:border-teal-600 focus:outline-none"
