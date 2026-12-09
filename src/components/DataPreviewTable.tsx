@@ -92,7 +92,8 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
             >
               {activeGroup.chunks.map((chunk) => (
                 <option key={chunk.id} value={chunk.id}>
-                  {chunk.fileName} ({chunk.recordCount} rekod · Bil {chunk.bilSummary})
+                  {chunk.fileName} ({chunk.sourcePicLabel ? `${chunk.sourcePicLabel} · ` : ''}
+                  {chunk.recordCount} rekod · Bil {chunk.bilSummary})
                 </option>
               ))}
             </select>

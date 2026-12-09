@@ -349,6 +349,16 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                             >
                               {chunk.fileName}
                             </button>
+                            {chunk.sourcePicLabel && (
+                              <>
+                                <span className="text-slate-400" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="font-medium text-slate-800">
+                                  {chunk.sourcePicLabel}
+                                </span>
+                              </>
+                            )}
                             <span className="text-slate-400" aria-hidden="true">
                               ·
                             </span>

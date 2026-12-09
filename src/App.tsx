@@ -12,6 +12,7 @@ import {
   COLUMN_LETTERS_A_TO_V,
   DEFAULT_MAX_RECORDS_PER_FILE,
   DEFAULT_PENDAFTAR_RULES,
+  DEFAULT_PENDAFTAR_SPLIT_FILE_COUNT,
   DEFAULT_PENDAFTAR_SPLIT_NAMES,
   DEFAULT_PIC_COLUMN_INDEX,
   EqualDistributionMethod,
@@ -57,6 +58,7 @@ export default function App() {
     writeAssignedNameToPicColumn: true,
     pendaftarRules: DEFAULT_PENDAFTAR_RULES,
     pendaftarSplitNamesText: DEFAULT_PENDAFTAR_SPLIT_NAMES,
+    pendaftarSplitFileCount: DEFAULT_PENDAFTAR_SPLIT_FILE_COUNT,
     pendaftarTargetColumnIndex: COL_INDEX_V, // Column V
     writePendaftarToTargetColumn: true,
     fileNamingMode: 'sequential-prefix',
@@ -561,6 +563,7 @@ export default function App() {
                           ...prev,
                           pendaftarRules: DEFAULT_PENDAFTAR_RULES,
                           pendaftarSplitNamesText: DEFAULT_PENDAFTAR_SPLIT_NAMES,
+                          pendaftarSplitFileCount: DEFAULT_PENDAFTAR_SPLIT_FILE_COUNT,
                           pendaftarTargetColumnIndex: COL_INDEX_V,
                           writePendaftarToTargetColumn: true,
                         }))
@@ -667,7 +670,32 @@ export default function App() {
                             }))
                           }
                           placeholder="Liza"
-                          className="min-h-[34px] w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                          className="min-h-[34px] w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <label
+                          htmlFor="pendaftar-split-files"
+                          className="text-xs font-medium text-slate-700 whitespace-nowrap"
+                        >
+                          Bilangan fail agihan (Liza):
+                        </label>
+                        <input
+                          id="pendaftar-split-files"
+                          type="number"
+                          min={0}
+                          max={500}
+                          value={config.pendaftarSplitFileCount}
+                          onChange={(e) => {
+                            const val = parseInt(e.target.value, 10);
+                            setConfig((prev) => ({
+                              ...prev,
+                              pendaftarSplitFileCount: Number.isNaN(val) || val < 0 ? 0 : val,
+                            }));
+                          }}
+                          title="Tetapkan 48 fail supaya dibahagi tepat 16 fail seorang (0 = ikut had rekod/fail biasa)"
+                          className="min-h-[34px] w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs tabular-nums font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
                         />
                       </div>
 

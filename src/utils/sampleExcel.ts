@@ -7,7 +7,7 @@ const SAMPLE_PICS: Array<{ name: string; count: number }> = [
   { name: 'Nasir', count: 44 },
   { name: 'Atiqah', count: 61 },
   { name: 'Haslyn', count: 39 },
-  { name: 'Liza', count: 66 },
+  { name: 'Liza', count: 96 },
 ];
 
 const NEGERI_LIST = ['Selangor', 'Johor', 'Pulau Pinang', 'Perak', 'Sabah', 'Sarawak', 'Kedah', 'Pahang'];

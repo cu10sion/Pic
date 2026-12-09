@@ -262,6 +262,16 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                                   <span className="font-mono font-medium text-slate-900">
                                     {chunk.fileName}
                                   </span>
+                                  {chunk.sourcePicLabel && (
+                                    <>
+                                      <span className="text-slate-400" aria-hidden="true">
+                                        ·
+                                      </span>
+                                      <span className="font-medium text-teal-800">
+                                        PIC Asal: {chunk.sourcePicLabel}
+                                      </span>
+                                    </>
+                                  )}
                                   <span className="text-slate-400" aria-hidden="true">
                                     ·
                                   </span>
