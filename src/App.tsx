@@ -514,14 +514,28 @@ export default function App() {
                     type="button"
                     onClick={() =>
                       setConfig((prev) => {
-                        const nextText =
-                          prev.individualNamesText.trim() === '' && analysis
+                        let nextText = prev.individualNamesText;
+                        if (nextText.trim() === '') {
+                          const fromSheet = analysis
                             ? extractUniquePicsFromSheet(
                                 analysis,
                                 prev.picColumnIndex,
                                 prev.caseInsensitivePic
-                              ).join('\n')
-                            : prev.individualNamesText;
+                              )
+                            : [];
+                          nextText =
+                            fromSheet.length > 0
+                              ? fromSheet.join('\n')
+                              : [
+                                  'Ashwina',
+                                  'Rafidah',
+                                  'Zihan',
+                                  'Nasir',
+                                  'Atiqah',
+                                  'Haslyn',
+                                  'Liza',
+                                ].join('\n');
+                        }
                         return {
                           ...prev,
                           splitStrategy: 'equal-individuals',
@@ -553,7 +567,9 @@ export default function App() {
                 </div>
               </div>
 
-              {config.splitStrategy === 'pendaftar-grouping' && (
+              {(config.splitStrategy === 'pendaftar-grouping' ||
+                config.splitStrategy === 'equal-individuals' ||
+                config.splitStrategy === 'by-pic-column') && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -791,6 +807,26 @@ export default function App() {
                         className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         Ambil Nama Dari Kolum {activePicColumnLetter}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            individualNamesText: [
+                              'Ashwina',
+                              'Rafidah',
+                              'Zihan',
+                              'Nasir',
+                              'Atiqah',
+                              'Haslyn',
+                              'Liza',
+                            ].join('\n'),
+                          }))
+                        }
+                        className="rounded border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Isi 7 PIC (Ashwina–Liza)
                       </button>
                       <button
                         type="button"

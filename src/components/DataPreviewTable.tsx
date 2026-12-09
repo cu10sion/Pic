@@ -128,10 +128,13 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                   Bil Asal
                 </th>
                 {COLUMN_LETTERS_A_TO_V.map((letter, idx) => {
-                  const isPicCol = idx === picColumnIndex;
                   const isTargetWriteCol =
                     activeChunk.writePicToColumnIndex !== undefined &&
                     idx === activeChunk.writePicToColumnIndex;
+                  const isSourceWriteCol =
+                    activeChunk.writeSourcePicToColumnIndex !== undefined &&
+                    idx === activeChunk.writeSourcePicToColumnIndex;
+                  const isPicCol = idx === picColumnIndex || isSourceWriteCol;
                   return (
                     <th
                       key={letter}
@@ -161,10 +164,13 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                   No. Bil
                 </th>
                 {analysis.columnHeaders.map((headerText, idx) => {
-                  const isPicCol = idx === picColumnIndex;
                   const isTargetWriteCol =
                     activeChunk.writePicToColumnIndex !== undefined &&
                     idx === activeChunk.writePicToColumnIndex;
+                  const isSourceWriteCol =
+                    activeChunk.writeSourcePicToColumnIndex !== undefined &&
+                    idx === activeChunk.writeSourcePicToColumnIndex;
+                  const isPicCol = idx === picColumnIndex || isSourceWriteCol;
                   return (
                     <th
                       key={COLUMN_LETTERS_A_TO_V[idx]}
@@ -189,7 +195,9 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                   row,
                   transformOptions,
                   activeChunk.writePicToColumnIndex,
-                  activeChunk.assignedPendaftarName || activeChunk.picDisplayName
+                  activeChunk.assignedPendaftarName || activeChunk.picDisplayName,
+                  activeChunk.writeSourcePicToColumnIndex,
+                  activeChunk.sourcePicLabel || activeChunk.picDisplayName
                 );
                 return (
                   <tr key={`${row.sourceRowNumber}-${idx}`} className="hover:bg-slate-50/80">
