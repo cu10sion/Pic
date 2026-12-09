@@ -379,12 +379,15 @@ export default function App() {
                       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     });
                     const baseName = workbookData.fileName.replace(/\.[^/.]+$/, '');
-                    triggerDownloadBlob(blob, `${baseName}_Rekod_Bil_PIC.xlsx`);
+                    triggerDownloadBlob(
+                      blob,
+                      `${baseName}_Laporan_Terperinci_PIC_Pendaftar.xlsx`
+                    );
                   }}
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100/70 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Rekod Bil PIC (.xlsx)</span>
+                  <span>Laporan Terperinci (.xlsx)</span>
                 </button>
                 <button
                   type="button"
@@ -1104,7 +1107,7 @@ export default function App() {
                       }
                       className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                     />
-                    <span>Sertakan fail Rekod Bil PIC dalam ZIP</span>
+                    <span>Sertakan Laporan Terperinci (PIC &amp; Pendaftar) dalam ZIP</span>
                   </label>
 
                   <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">

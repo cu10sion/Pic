@@ -4,6 +4,8 @@ import {
   SheetAnalysis,
   SplitSummary,
   buildAllocationReportBytes,
+  buildPicAndPendaftarBreakdown,
+  formatChunksFileRange,
   formatGroupFileRange,
   triggerDownloadBlob,
 } from '../utils/excelSplitter';
@@ -32,14 +34,39 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
 
   const colAHeader = analysis.columnHeaders[0] || 'Kolum A';
 
+  const breakdown = useMemo(() => buildPicAndPendaftarBreakdown(summary), [summary]);
+
   const filteredGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return summary.groups;
     return summary.groups.filter((g) => {
       if (g.picDisplayName.toLowerCase().includes(q)) return true;
+      if (g.chunks.some((c) => (c.sourcePicLabel || '').toLowerCase().includes(q))) return true;
       return g.bilList.some((b) => String(b) === q);
     });
   }, [summary.groups, query]);
+
+  const filteredPicRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return breakdown.picRows;
+    return breakdown.picRows.filter(
+      (r) =>
+        r.sourcePicName.toLowerCase().includes(q) ||
+        r.assignedPendaftarSummary.toLowerCase().includes(q) ||
+        r.fileRange.toLowerCase().includes(q)
+    );
+  }, [breakdown.picRows, query]);
+
+  const filteredPicToPendaftarRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return breakdown.picToPendaftarRows;
+    return breakdown.picToPendaftarRows.filter(
+      (r) =>
+        r.sourcePicName.toLowerCase().includes(q) ||
+        r.pendaftarName.toLowerCase().includes(q) ||
+        r.fileRange.toLowerCase().includes(q)
+    );
+  }, [breakdown.picToPendaftarRows, query]);
 
   const filteredLog = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -49,6 +76,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
         String(entry.bilNumber).includes(q) ||
         String(entry.excelRowNumber).includes(q) ||
         entry.picDisplayName.toLowerCase().includes(q) ||
+        (entry.sourcePicLabel || '').toLowerCase().includes(q) ||
         entry.colAValue.toLowerCase().includes(q) ||
         entry.fileName.toLowerCase().includes(q)
     );
@@ -81,7 +109,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       const baseName = sourceFileName.replace(/\.[^/.]+$/, '');
-      triggerDownloadBlob(blob, `${baseName}_Rekod_Bil_PIC.xlsx`);
+      triggerDownloadBlob(blob, `${baseName}_Laporan_Terperinci_PIC_Pendaftar.xlsx`);
     } finally {
       setIsExporting(false);
     }
@@ -153,7 +181,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           <span>
-            {isExporting ? 'Menjana Laporan...' : 'Muat Turun Rekod Bil (.xlsx)'}
+            {isExporting ? 'Menjana Laporan...' : 'Muat Turun Laporan Terperinci (.xlsx)'}
           </span>
         </button>
       </div>
@@ -165,16 +193,18 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
                 <div>
                   <h2 className="font-display text-sm font-semibold text-slate-900">
-                    Ringkasan Jumlah Fail &amp; Data Diterima Setiap Orang
+                    {breakdown.hasDistinctSourcePics
+                      ? 'Ringkasan Jumlah Fail & Data Mengikut Pendaftar'
+                      : 'Ringkasan Jumlah Fail & Data Diterima Setiap Orang'}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Pecahan jumlah fail dan jumlah rekod yang diagihkan kepada setiap PIC atau individu
+                    Jumlah fail dan jumlah rekod yang diterima oleh setiap {breakdown.hasDistinctSourcePics ? 'Pendaftar' : 'PIC atau individu'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    const header = 'No.\tNama PIC / Individu\tJumlah Fail\tJumlah Data Diterima\tFail Diterima\tJulat Bil Asal';
+                    const header = 'No.\tNama Pendaftar / PIC\tJumlah Fail\tJumlah Data Diterima\tFail Output Diterima\tJulat Bil Asal';
                     const lines = filteredGroups.map((g, i) =>
                       [
                         i + 1,
@@ -190,7 +220,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                       'JUMLAH KESELURUHAN',
                       filteredGroups.reduce((s, g) => s + g.chunks.length, 0),
                       filteredGroups.reduce((s, g) => s + g.totalRecords, 0),
-                      `${filteredGroups.length} orang`,
+                      `${filteredGroups.length} ${breakdown.hasDistinctSourcePics ? 'pendaftar' : 'orang'}`,
                       '-',
                     ].join('\t');
                     handleCopy('summary-table', [header, ...lines, totalLine].join('\n'));
@@ -216,7 +246,9 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/60 font-semibold text-slate-600">
                       <th className="w-12 py-2.5 pl-5 pr-2 text-center">No.</th>
-                      <th className="py-2.5 px-3">Nama PIC / Individu</th>
+                      <th className="py-2.5 px-3">
+                        {breakdown.hasDistinctSourcePics ? 'Nama Pendaftar' : 'Nama PIC / Individu'}
+                      </th>
                       <th className="py-2.5 px-3 text-right">Jumlah Fail</th>
                       <th className="py-2.5 px-3 text-right">Jumlah Data Diterima</th>
                       <th className="py-2.5 px-3">Fail Output Diterima</th>
@@ -273,7 +305,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                           .toLocaleString('ms-MY')}
                       </td>
                       <td className="py-2.5 px-3 font-mono text-slate-600" colSpan={2}>
-                        {filteredGroups.length} individu / PIC
+                        {filteredGroups.length} {breakdown.hasDistinctSourcePics ? 'pendaftar' : 'individu / PIC'}
                       </td>
                     </tr>
                   </tfoot>
@@ -281,6 +313,185 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
               </div>
             </div>
           )}
+
+          {breakdown.hasDistinctSourcePics && filteredPicRows.length > 0 && (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900">
+                    Ringkasan Jumlah Fail &amp; Data Mengikut PIC Asal
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Bilangan fail dan jumlah data bagi setiap PIC serta pendaftar yang menerimanya
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const header = 'No.\tNama PIC\tPendaftar Ditetapkan\tJumlah Fail\tJumlah Data\tJulat Fail Output\tJulat Bil Asal';
+                    const lines = filteredPicRows.map((r, i) =>
+                      [
+                        i + 1,
+                        r.sourcePicName,
+                        r.assignedPendaftarSummary,
+                        r.fileCount,
+                        r.recordCount,
+                        r.fileRange,
+                        r.bilSummary,
+                      ].join('\t')
+                    );
+                    const totalLine = [
+                      '',
+                      'JUMLAH KESELURUHAN',
+                      `${filteredPicRows.length} PIC`,
+                      filteredPicRows.reduce((s, r) => s + r.fileCount, 0),
+                      filteredPicRows.reduce((s, r) => s + r.recordCount, 0),
+                      formatChunksFileRange(summary.groups.flatMap((g) => g.chunks)),
+                      summary.totalRecords > 0 ? `1–${summary.totalRecords}` : '-',
+                    ].join('\t');
+                    handleCopy('summary-pic-table', [header, ...lines, totalLine].join('\n'));
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {copiedKey === 'summary-pic-table' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                      <span className="text-teal-800">Disalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Salin Ringkasan PIC</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/60 font-semibold text-slate-600">
+                      <th className="w-12 py-2.5 pl-5 pr-2 text-center">No.</th>
+                      <th className="py-2.5 px-3">Nama PIC Asal</th>
+                      <th className="py-2.5 px-3">Agihan Kepada Pendaftar</th>
+                      <th className="py-2.5 px-3 text-right">Jumlah Fail</th>
+                      <th className="py-2.5 px-3 text-right">Jumlah Data</th>
+                      <th className="py-2.5 px-3">Julat Fail Output</th>
+                      <th className="py-2.5 pl-3 pr-5">Julat Bil Data Asal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {filteredPicRows.map((row, idx) => (
+                      <tr key={`pic-sum-${row.sourcePicName}`} className="hover:bg-slate-50/80">
+                        <td className="py-2.5 pl-5 pr-2 text-center font-mono tabular-nums text-slate-400">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-900">
+                          {row.sourcePicName}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700">
+                          {row.assignedPendaftarSummary}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-teal-800">
+                          {row.fileCount.toLocaleString('ms-MY')}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                          {row.recordCount.toLocaleString('ms-MY')}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-700">
+                          {row.fileRange}
+                        </td>
+                        <td className="py-2.5 pl-3 pr-5 font-mono tabular-nums text-slate-600">
+                          <div className="max-w-[220px] truncate" title={row.bilSummary}>
+                            {row.bilSummary}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-900">
+                    <tr>
+                      <td className="py-2.5 pl-5 pr-2" />
+                      <td className="py-2.5 px-3">JUMLAH KESELURUHAN</td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600">
+                        {filteredPicRows.length} PIC
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-teal-800">
+                        {filteredPicRows
+                          .reduce((s, r) => s + r.fileCount, 0)
+                          .toLocaleString('ms-MY')}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {filteredPicRows
+                          .reduce((s, r) => s + r.recordCount, 0)
+                          .toLocaleString('ms-MY')}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-slate-600" colSpan={2}>
+                        Pecahan terperinci turut dimasukkan ke dalam ZIP
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {breakdown.hasDistinctSourcePics &&
+            filteredPicToPendaftarRows.length > filteredPicRows.length && (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="border-b border-slate-200 bg-slate-50 px-5 py-3">
+                  <h2 className="font-display text-sm font-semibold text-slate-900">
+                    Pecahan Terperinci PIC kepada Pendaftar
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Jumlah fail dan data bagi setiap pasangan PIC dan Pendaftar mengikut susunan KPPU
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/60 font-semibold text-slate-600">
+                        <th className="w-12 py-2.5 pl-5 pr-2 text-center">No.</th>
+                        <th className="py-2.5 px-3">PIC Asal</th>
+                        <th className="py-2.5 px-3">Pendaftar</th>
+                        <th className="py-2.5 px-3 text-right">Jumlah Fail</th>
+                        <th className="py-2.5 px-3 text-right">Jumlah Data</th>
+                        <th className="py-2.5 px-3">Julat Fail Output</th>
+                        <th className="py-2.5 pl-3 pr-5">Julat Bil Data Asal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {filteredPicToPendaftarRows.map((pair, idx) => (
+                        <tr
+                          key={`pair-${pair.sourcePicName}-${pair.pendaftarName}`}
+                          className="hover:bg-slate-50/80"
+                        >
+                          <td className="py-2.5 pl-5 pr-2 text-center font-mono tabular-nums text-slate-400">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-3 font-medium text-slate-900">
+                            {pair.sourcePicName}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700">{pair.pendaftarName}</td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-teal-800">
+                            {pair.fileCount.toLocaleString('ms-MY')}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                            {pair.recordCount.toLocaleString('ms-MY')}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-700">{pair.fileRange}</td>
+                          <td className="py-2.5 pl-3 pr-5 font-mono tabular-nums text-slate-600">
+                            <div className="max-w-[220px] truncate" title={pair.bilSummary}>
+                              {pair.bilSummary}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             {filteredGroups.length === 0 ? (
@@ -391,7 +602,8 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                     <th className="py-3 pl-4 pr-3 text-center">Bil Data Asal</th>
                     <th className="py-3 px-3 text-center">Baris Excel Asal</th>
                     <th className="py-3 px-3">Kolum A ({colAHeader})</th>
-                    <th className="py-3 px-3">Nama PIC</th>
+                    <th className="py-3 px-3">PIC Asal</th>
+                    <th className="py-3 px-3">Nama Pendaftar</th>
                     <th className="py-3 px-3">Fail Excel Diterima</th>
                     <th className="py-3 pl-3 pr-4 text-right">Susunan Dalam Fail</th>
                   </tr>
@@ -399,7 +611,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                 <tbody className="divide-y divide-slate-200">
                   {pagedLog.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-sm text-slate-500">
+                      <td colSpan={7} className="px-6 py-10 text-center text-sm text-slate-500">
                         Tiada rekod bil ditemui untuk carian anda.
                       </td>
                     </tr>
@@ -416,9 +628,12 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                           Baris {entry.excelRowNumber}
                         </td>
                         <td className="py-2.5 px-3 text-slate-700">
-                          <div className="max-w-[220px] truncate" title={entry.colAValue}>
+                          <div className="max-w-[200px] truncate" title={entry.colAValue}>
                             {entry.colAValue || <span className="text-slate-300">—</span>}
                           </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700">
+                          {entry.sourcePicLabel || entry.picDisplayName}
                         </td>
                         <td
                           className={`py-2.5 px-3 font-medium ${

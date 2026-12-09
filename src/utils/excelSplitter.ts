@@ -127,6 +127,7 @@ export interface BilAllocationEntry {
   excelRowNumber: number;
   colAValue: string;
   picDisplayName: string;
+  sourcePicLabel?: string;
   isBlankPic: boolean;
   fileName: string;
   partNumber: number;
@@ -299,11 +300,11 @@ export function getTransformedRowDisplayValues(
   return values;
 }
 
-export function formatGroupFileRange(group: PicGroup): string {
-  if (group.chunks.length === 0) return '-';
-  if (group.chunks.length === 1) return group.chunks[0].fileName;
+export function formatChunksFileRange(chunks: SplitFileChunk[]): string {
+  if (chunks.length === 0) return '-';
+  if (chunks.length === 1) return chunks[0].fileName;
 
-  const parsed = group.chunks.map((c) => {
+  const parsed = chunks.map((c) => {
     const m = /^(.*?)(\d+)(\.[^.]+)$/.exec(c.fileName);
     return m ? { prefix: m[1], num: parseInt(m[2], 10), ext: m[3] } : null;
   });
@@ -328,7 +329,7 @@ export function formatGroupFileRange(group: PicGroup): string {
     }
     runs.push({ start, end });
 
-    if (runs.length === 1 && group.chunks.length > 3) {
+    if (runs.length === 1 && chunks.length > 3) {
       return `${prefix}${runs[0].start}${parsed[0]!.ext} – ${prefix}${runs[0].end}${parsed[0]!.ext}`;
     }
     if (runs.length > 1) {
@@ -338,10 +339,189 @@ export function formatGroupFileRange(group: PicGroup): string {
     }
   }
 
-  if (group.chunks.length <= 3) {
-    return group.chunks.map((c) => c.fileName).join(', ');
+  if (chunks.length <= 3) {
+    return chunks.map((c) => c.fileName).join(', ');
   }
-  return `${group.chunks[0].fileName} – ${group.chunks[group.chunks.length - 1].fileName}`;
+  return `${chunks[0].fileName} – ${chunks[chunks.length - 1].fileName}`;
+}
+
+export function formatGroupFileRange(group: PicGroup): string {
+  return formatChunksFileRange(group.chunks);
+}
+
+export interface PendaftarBreakdownRow {
+  pendaftarName: string;
+  memberPicsSummary: string;
+  fileCount: number;
+  recordCount: number;
+  fileRange: string;
+  bilSummary: string;
+}
+
+export interface PicBreakdownSummaryRow {
+  sourcePicName: string;
+  assignedPendaftarSummary: string;
+  fileCount: number;
+  recordCount: number;
+  fileRange: string;
+  bilSummary: string;
+}
+
+export interface PicToPendaftarRow {
+  sourcePicName: string;
+  pendaftarName: string;
+  fileCount: number;
+  recordCount: number;
+  fileRange: string;
+  bilSummary: string;
+}
+
+export interface PicAndPendaftarBreakdown {
+  hasDistinctSourcePics: boolean;
+  pendaftarRows: PendaftarBreakdownRow[];
+  picRows: PicBreakdownSummaryRow[];
+  picToPendaftarRows: PicToPendaftarRow[];
+}
+
+export function buildPicAndPendaftarBreakdown(summary: SplitSummary): PicAndPendaftarBreakdown {
+  const pendaftarRows: PendaftarBreakdownRow[] = summary.groups.map((group) => {
+    const perSourceMap = new Map<string, { files: number; records: number }>();
+    for (const chunk of group.chunks) {
+      const src = (chunk.sourcePicLabel || group.picDisplayName).trim();
+      const prev = perSourceMap.get(src) || { files: 0, records: 0 };
+      prev.files += 1;
+      prev.records += chunk.recordCount;
+      perSourceMap.set(src, prev);
+    }
+    const memberPicsSummary =
+      group.breakdownNote ||
+      Array.from(perSourceMap.entries())
+        .map(([src, stats]) => `${src}: ${stats.records} (${stats.files} fail)`)
+        .join(' · ');
+
+    return {
+      pendaftarName: group.picDisplayName,
+      memberPicsSummary,
+      fileCount: group.chunks.length,
+      recordCount: group.totalRecords,
+      fileRange: formatChunksFileRange(group.chunks),
+      bilSummary: group.bilSummary,
+    };
+  });
+
+  const orderedEntries: Array<{
+    pendaftarName: string;
+    sourcePicName: string;
+    chunk: SplitFileChunk;
+    order: number;
+  }> = [];
+
+  let fallbackSeq = 0;
+  for (const group of summary.groups) {
+    for (const chunk of group.chunks) {
+      orderedEntries.push({
+        pendaftarName: group.picDisplayName,
+        sourcePicName: (chunk.sourcePicLabel || group.picDisplayName).trim(),
+        chunk,
+        order: chunk.sequenceOrder !== undefined ? chunk.sequenceOrder : fallbackSeq,
+      });
+      fallbackSeq += 1;
+    }
+  }
+  orderedEntries.sort((a, b) => a.order - b.order);
+
+  const hasDistinctSourcePics = orderedEntries.some(
+    (item) => item.sourcePicName !== item.pendaftarName
+  );
+
+  const picMap = new Map<
+    string,
+    {
+      sourcePicName: string;
+      chunks: SplitFileChunk[];
+      pendaftarStats: Map<string, { files: number; records: number }>;
+    }
+  >();
+
+  const pairMap = new Map<
+    string,
+    {
+      sourcePicName: string;
+      pendaftarName: string;
+      chunks: SplitFileChunk[];
+    }
+  >();
+
+  for (const item of orderedEntries) {
+    let picEntry = picMap.get(item.sourcePicName);
+    if (!picEntry) {
+      picEntry = {
+        sourcePicName: item.sourcePicName,
+        chunks: [],
+        pendaftarStats: new Map(),
+      };
+      picMap.set(item.sourcePicName, picEntry);
+    }
+    picEntry.chunks.push(item.chunk);
+    const pStat = picEntry.pendaftarStats.get(item.pendaftarName) || { files: 0, records: 0 };
+    pStat.files += 1;
+    pStat.records += item.chunk.recordCount;
+    picEntry.pendaftarStats.set(item.pendaftarName, pStat);
+
+    const pairKey = `${item.sourcePicName}|||${item.pendaftarName}`;
+    let pairEntry = pairMap.get(pairKey);
+    if (!pairEntry) {
+      pairEntry = {
+        sourcePicName: item.sourcePicName,
+        pendaftarName: item.pendaftarName,
+        chunks: [],
+      };
+      pairMap.set(pairKey, pairEntry);
+    }
+    pairEntry.chunks.push(item.chunk);
+  }
+
+  const picRows: PicBreakdownSummaryRow[] = Array.from(picMap.values()).map((entry) => {
+    const pendaftarEntries = Array.from(entry.pendaftarStats.entries());
+    const assignedPendaftarSummary =
+      pendaftarEntries.length === 1
+        ? pendaftarEntries[0][0]
+        : pendaftarEntries
+            .map(([name, st]) => `${name} (${st.files} fail / ${st.records} data)`)
+            .join(', ');
+
+    const allBils = entry.chunks.flatMap((c) => c.bilList);
+    const totalData = entry.chunks.reduce((sum, c) => sum + c.recordCount, 0);
+
+    return {
+      sourcePicName: entry.sourcePicName,
+      assignedPendaftarSummary,
+      fileCount: entry.chunks.length,
+      recordCount: totalData,
+      fileRange: formatChunksFileRange(entry.chunks),
+      bilSummary: formatNumberRanges(allBils),
+    };
+  });
+
+  const picToPendaftarRows: PicToPendaftarRow[] = Array.from(pairMap.values()).map((entry) => {
+    const allBils = entry.chunks.flatMap((c) => c.bilList);
+    const totalData = entry.chunks.reduce((sum, c) => sum + c.recordCount, 0);
+    return {
+      sourcePicName: entry.sourcePicName,
+      pendaftarName: entry.pendaftarName,
+      fileCount: entry.chunks.length,
+      recordCount: totalData,
+      fileRange: formatChunksFileRange(entry.chunks),
+      bilSummary: formatNumberRanges(allBils),
+    };
+  });
+
+  return {
+    hasDistinctSourcePics,
+    pendaftarRows,
+    picRows,
+    picToPendaftarRows,
+  };
 }
 
 export function parseIndividualNames(text: string): string[] {
@@ -722,6 +902,7 @@ function buildGroupFromSlices(
         excelRowNumber: row.sourceRowNumber,
         colAValue: row.displayValues[0] || '',
         picDisplayName,
+        sourcePicLabel: picDisplayName,
         isBlankPic,
         fileName,
         partNumber,
@@ -882,6 +1063,7 @@ function buildGroupFromChunkDrafts(
         excelRowNumber: row.sourceRowNumber,
         colAValue: row.displayValues[0] || '',
         picDisplayName,
+        sourcePicLabel: draft.sourcePicLabel || picDisplayName,
         isBlankPic,
         fileName,
         partNumber,
@@ -1698,39 +1880,32 @@ export async function buildSplitWorkbookBytes(
   return new Uint8Array(buffer as ArrayBuffer);
 }
 
-export async function buildAllocationReportBytes(
-  analysis: SheetAnalysis,
-  summary: SplitSummary
-): Promise<Uint8Array> {
-  const wb = new ExcelJS.Workbook();
+function styleReportSectionTitleRow(row: ExcelJS.Row, colCount: number, fillArgb: string): void {
+  row.height = 24;
+  for (let c = 1; c <= colCount; c++) {
+    const cell = row.getCell(c);
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillArgb } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left' };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  }
+}
 
-  // Sheet 1: Per-person summary (jumlah fail & jumlah data diterima setiap orang)
-  const wsPerson = wb.addWorksheet('Ringkasan_Setiap_Orang', {
-    views: [{ state: 'frozen', ySplit: 1 }],
-  });
-
-  wsPerson.columns = [
-    { width: 8 },
-    { width: 28 },
-    { width: 20 },
-    { width: 22 },
-    { width: 34 },
-    { width: 40 },
-  ];
-
-  const personHeader = wsPerson.addRow([
-    'No.',
-    'Nama PIC / Individu',
-    'Jumlah Fail Diterima',
-    'Jumlah Data Diterima',
-    'Fail Output Diterima',
-    'Julat Bil Data Asal',
-  ]);
-  personHeader.height = 24;
-  personHeader.eachCell((cell) => {
+function styleReportHeaderRow(row: ExcelJS.Row, fillArgb: string): void {
+  row.height = 24;
+  row.eachCell((cell, colNum) => {
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
-    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillArgb } };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: colNum === 1 ? 'center' : colNum === 4 || colNum === 5 ? 'right' : 'left',
+      wrapText: true,
+    };
     cell.border = {
       top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
       left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
@@ -1738,44 +1913,32 @@ export async function buildAllocationReportBytes(
       right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
     };
   });
+}
 
-  summary.groups.forEach((group, idx) => {
-    const fileRange = formatGroupFileRange(group);
-    const row = wsPerson.addRow([
-      idx + 1,
-      group.picDisplayName,
-      group.chunks.length,
-      group.totalRecords,
-      fileRange,
-      group.bilSummary,
-    ]);
-    row.eachCell((cell, colNum) => {
-      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-      };
-      cell.alignment = {
-        vertical: 'middle',
-        horizontal:
-          colNum === 1 ? 'center' : colNum === 3 || colNum === 4 ? 'right' : 'left',
-        wrapText: true,
-      };
-    });
+function styleReportDataRow(row: ExcelJS.Row, rightCols: number[], centerCols: number[] = [1]): void {
+  row.eachCell((cell, colNum) => {
+    cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+    };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: centerCols.includes(colNum)
+        ? 'center'
+        : rightCols.includes(colNum)
+        ? 'right'
+        : 'left',
+      wrapText: true,
+    };
   });
+}
 
-  const personTotalRow = wsPerson.addRow([
-    '',
-    'JUMLAH KESELURUHAN',
-    summary.totalFiles,
-    summary.totalRecords,
-    `${summary.totalPics} individu / PIC`,
-    summary.totalRecords > 0 ? `1–${summary.totalRecords}` : '-',
-  ]);
-  personTotalRow.height = 22;
-  personTotalRow.eachCell((cell, colNum) => {
+function styleReportTotalRow(row: ExcelJS.Row, rightCols: number[]): void {
+  row.height = 22;
+  row.eachCell((cell, colNum) => {
     cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F172A' } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
     cell.border = {
@@ -1786,48 +1949,18 @@ export async function buildAllocationReportBytes(
     };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: colNum === 3 || colNum === 4 ? 'right' : 'left',
+      horizontal: rightCols.includes(colNum) ? 'right' : 'left',
+      wrapText: true,
     };
   });
+}
 
-  // Sheet 2: Per-file summary
-  const wsSummary = wb.addWorksheet('Ringkasan_Bil_PIC', {
-    views: [{ state: 'frozen', ySplit: 1 }],
-  });
-
-  wsSummary.columns = [
-    { width: 24 },
-    { width: 18 },
-    { width: 14 },
-    { width: 14 },
-    { width: 22 },
-    { width: 14 },
-    { width: 44 },
-    { width: 34 },
-  ];
-
-  const summaryHeader = wsSummary.addRow([
-    'Nama PIC / Pendaftar',
-    'PIC Asal',
-    'Jumlah Rekod',
-    'Bilangan Fail',
-    'Nama Fail Excel',
-    'Rekod Dalam Fail',
-    'No. Bil Data Asal (Julat)',
-    'Senarai Penuh No. Bil Asal',
-  ]);
-  summaryHeader.height = 24;
-  summaryHeader.eachCell((cell) => {
-    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
-    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-    cell.border = {
-      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
-      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-    };
-  });
+export async function buildAllocationReportBytes(
+  analysis: SheetAnalysis,
+  summary: SplitSummary
+): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+  const breakdown = buildPicAndPendaftarBreakdown(summary);
 
   const orderedChunks = summary.groups
     .flatMap((group) => group.chunks.map((chunk) => ({ group, chunk })))
@@ -1836,20 +1969,228 @@ export async function buildAllocationReportBytes(
       const bo = b.chunk.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
       return ao - bo;
     });
+  const overallFileRange = formatChunksFileRange(orderedChunks.map((item) => item.chunk));
+  const overallBilRange = summary.totalRecords > 0 ? `1–${summary.totalRecords}` : '-';
 
-  for (const { group, chunk } of orderedChunks) {
+  // Sheet 1: Detailed Summary for Pendaftar, PIC Asal, and PIC -> Pendaftar breakdown
+  const wsSummaryAll = wb.addWorksheet('Ringkasan_Pendaftar_PIC', {
+    views: [{ state: 'frozen', ySplit: 2 }],
+  });
+
+  wsSummaryAll.columns = [
+    { width: 8 },
+    { width: 24 },
+    { width: 42 },
+    { width: 16 },
+    { width: 18 },
+    { width: 32 },
+    { width: 32 },
+  ];
+
+  // Section A: Pendaftar
+  const secATitle = wsSummaryAll.addRow([
+    'A. RINGKASAN JUMLAH FAIL & DATA MENGIKUT PENDAFTAR',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ]);
+  styleReportSectionTitleRow(secATitle, 7, 'FFE2E8F0');
+  wsSummaryAll.mergeCells(secATitle.number, 1, secATitle.number, 7);
+
+  const secAHeader = wsSummaryAll.addRow([
+    'No.',
+    'Nama Pendaftar',
+    'Pecahan PIC Terlibat',
+    'Jumlah Fail',
+    'Jumlah Data',
+    'Julat Fail Output',
+    'Julat Bil Data Asal',
+  ]);
+  styleReportHeaderRow(secAHeader, 'FF0F766E');
+
+  breakdown.pendaftarRows.forEach((item, idx) => {
+    const row = wsSummaryAll.addRow([
+      idx + 1,
+      item.pendaftarName,
+      item.memberPicsSummary,
+      item.fileCount,
+      item.recordCount,
+      item.fileRange,
+      item.bilSummary,
+    ]);
+    styleReportDataRow(row, [4, 5]);
+  });
+
+  const secATotal = wsSummaryAll.addRow([
+    '',
+    'JUMLAH KESELURUHAN PENDAFTAR',
+    `${breakdown.pendaftarRows.length} pendaftar`,
+    summary.totalFiles,
+    summary.totalRecords,
+    overallFileRange,
+    overallBilRange,
+  ]);
+  styleReportTotalRow(secATotal, [4, 5]);
+
+  wsSummaryAll.addRow([]);
+
+  // Section B: PIC Asal
+  const secBTitle = wsSummaryAll.addRow([
+    'B. RINGKASAN JUMLAH FAIL & DATA MENGIKUT PIC ASAL',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ]);
+  styleReportSectionTitleRow(secBTitle, 7, 'FFE2E8F0');
+  wsSummaryAll.mergeCells(secBTitle.number, 1, secBTitle.number, 7);
+
+  const secBHeader = wsSummaryAll.addRow([
+    'No.',
+    'Nama PIC Asal',
+    'Agihan Kepada Pendaftar',
+    'Jumlah Fail',
+    'Jumlah Data',
+    'Julat Fail Output',
+    'Julat Bil Data Asal',
+  ]);
+  styleReportHeaderRow(secBHeader, 'FF0F766E');
+
+  breakdown.picRows.forEach((item, idx) => {
+    const row = wsSummaryAll.addRow([
+      idx + 1,
+      item.sourcePicName,
+      item.assignedPendaftarSummary,
+      item.fileCount,
+      item.recordCount,
+      item.fileRange,
+      item.bilSummary,
+    ]);
+    styleReportDataRow(row, [4, 5]);
+  });
+
+  const secBTotal = wsSummaryAll.addRow([
+    '',
+    'JUMLAH KESELURUHAN PIC',
+    `${breakdown.picRows.length} PIC`,
+    summary.totalFiles,
+    summary.totalRecords,
+    overallFileRange,
+    overallBilRange,
+  ]);
+  styleReportTotalRow(secBTotal, [4, 5]);
+
+  wsSummaryAll.addRow([]);
+
+  // Section C: PIC -> Pendaftar Breakdown
+  const secCTitle = wsSummaryAll.addRow([
+    'C. PECAHAN TERPERINCI PIC KEPADA PENDAFTAR',
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ]);
+  styleReportSectionTitleRow(secCTitle, 7, 'FFE2E8F0');
+  wsSummaryAll.mergeCells(secCTitle.number, 1, secCTitle.number, 7);
+
+  const secCHeader = wsSummaryAll.addRow([
+    'No.',
+    'Nama PIC Asal',
+    'Nama Pendaftar',
+    'Jumlah Fail',
+    'Jumlah Data',
+    'Julat Fail Output',
+    'Julat Bil Data Asal',
+  ]);
+  styleReportHeaderRow(secCHeader, 'FF1E293B');
+
+  breakdown.picToPendaftarRows.forEach((item, idx) => {
+    const row = wsSummaryAll.addRow([
+      idx + 1,
+      item.sourcePicName,
+      item.pendaftarName,
+      item.fileCount,
+      item.recordCount,
+      item.fileRange,
+      item.bilSummary,
+    ]);
+    styleReportDataRow(row, [4, 5]);
+  });
+
+  const secCTotal = wsSummaryAll.addRow([
+    '',
+    'JUMLAH KESELURUHAN PECAHAN',
+    `${breakdown.picToPendaftarRows.length} pecahan agihan`,
+    summary.totalFiles,
+    summary.totalRecords,
+    overallFileRange,
+    overallBilRange,
+  ]);
+  styleReportTotalRow(secCTotal, [4, 5]);
+
+  // Sheet 2: Per-file ordered KPPU summary
+  const wsFiles = wb.addWorksheet('Senarai_Fail_KPPU', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  wsFiles.columns = [
+    { width: 8 },
+    { width: 20 },
+    { width: 20 },
+    { width: 18 },
+    { width: 18 },
+    { width: 28 },
+    { width: 26 },
+    { width: 38 },
+  ];
+
+  const fileHeader = wsFiles.addRow([
+    'No.',
+    'Nama Fail Excel',
+    'Nama Pendaftar',
+    'PIC Asal',
+    'Jumlah Data Fail',
+    'Julat Bil Data Asal',
+    'Baris Excel Asal',
+    'Senarai Penuh No. Bil Asal',
+  ]);
+  fileHeader.height = 24;
+  fileHeader.eachCell((cell, colNum) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: colNum === 1 ? 'center' : colNum === 5 ? 'right' : 'left',
+      wrapText: true,
+    };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  orderedChunks.forEach(({ group, chunk }, idx) => {
     const bilListText =
       chunk.bilList.length > 500
         ? `${chunk.bilSummary} (${chunk.bilList.length} rekod)`
         : chunk.bilList.join(', ');
-    const row = wsSummary.addRow([
+    const row = wsFiles.addRow([
+      idx + 1,
+      chunk.fileName,
       group.picDisplayName,
       chunk.sourcePicLabel || group.picDisplayName,
-      group.totalRecords,
-      group.chunks.length,
-      chunk.fileName,
       chunk.recordCount,
       chunk.bilSummary,
+      chunk.excelRowSummary,
       bilListText,
     ]);
     row.eachCell((cell, colNum) => {
@@ -1862,11 +2203,23 @@ export async function buildAllocationReportBytes(
       };
       cell.alignment = {
         vertical: 'top',
-        horizontal: colNum === 3 || colNum === 4 || colNum === 6 ? 'right' : 'left',
+        horizontal: colNum === 1 ? 'center' : colNum === 5 ? 'right' : 'left',
         wrapText: true,
       };
     });
-  }
+  });
+
+  const fileTotalRow = wsFiles.addRow([
+    '',
+    `JUMLAH (${summary.totalFiles} fail)`,
+    `${breakdown.pendaftarRows.length} pendaftar`,
+    `${breakdown.picRows.length} PIC`,
+    summary.totalRecords,
+    overallBilRange,
+    '-',
+    '-',
+  ]);
+  styleReportTotalRow(fileTotalRow, [5]);
 
   // Sheet 3: Per-record detailed log
   const wsLog = wb.addWorksheet('Log_Terperinci_Bil', {
@@ -1877,8 +2230,9 @@ export async function buildAllocationReportBytes(
     { width: 14 },
     { width: 16 },
     { width: 24 },
-    { width: 26 },
-    { width: 32 },
+    { width: 18 },
+    { width: 20 },
+    { width: 24 },
     { width: 18 },
   ];
 
@@ -1887,7 +2241,8 @@ export async function buildAllocationReportBytes(
     'Bil Data Asal',
     'Baris Excel Asal',
     `Kolum A (${colAHeader})`,
-    'Nama PIC / Individu',
+    'PIC Asal',
+    'Nama Pendaftar',
     'Fail Excel Diterima',
     'Susunan Dalam Fail',
   ]);
@@ -1909,6 +2264,7 @@ export async function buildAllocationReportBytes(
       entry.bilNumber,
       entry.excelRowNumber,
       entry.colAValue || '-',
+      entry.sourcePicLabel || entry.picDisplayName,
       entry.picDisplayName,
       entry.fileName,
       entry.recordInFile,
@@ -1923,7 +2279,7 @@ export async function buildAllocationReportBytes(
       };
       cell.alignment = {
         vertical: 'middle',
-        horizontal: colNum === 1 || colNum === 2 || colNum === 6 ? 'center' : 'left',
+        horizontal: colNum === 1 || colNum === 2 || colNum === 7 ? 'center' : 'left',
       };
     });
   }
@@ -1967,10 +2323,11 @@ export async function generateAllZipBlob(
 
   if (includeAllocationReport) {
     const reportBytes = await buildAllocationReportBytes(analysis, summary);
-    masterZip.file('00_Rekod_Agihan_Bil_PIC.xlsx', reportBytes);
+    const reportFileName = '00_Laporan_Terperinci_PIC_Pendaftar.xlsx';
+    masterZip.file(reportFileName, reportBytes);
     completed += 1;
     if (onProgress) {
-      onProgress(completed, total, '00_Rekod_Agihan_Bil_PIC.xlsx');
+      onProgress(completed, total, reportFileName);
     }
   }
 
