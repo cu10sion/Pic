@@ -26,7 +26,7 @@ export interface PendaftarRule {
 }
 
 export const DEFAULT_PENDAFTAR_RULES: PendaftarRule[] = [
-  { id: 'don', pendaftarName: 'Don', memberNamesText: 'Ashwina, Rafidah' },
+  { id: 'don', pendaftarName: 'Don', memberNamesText: 'Ashawina, Rafidah' },
   { id: 'nawal', pendaftarName: 'Nawal', memberNamesText: 'Zihan, Nasir' },
   { id: 'zarif', pendaftarName: 'Zarif', memberNamesText: 'Atiqah, Haslyn' },
 ];
@@ -94,6 +94,8 @@ export interface SplitFileChunk {
   picDisplayName: string;
   safePicName: string;
   sourcePicLabel?: string;
+  assignedPendaftarName?: string;
+  pendaftarOrder?: number;
   sequenceOrder?: number;
   partNumber: number;
   totalParts: number;
@@ -106,13 +108,14 @@ export interface SplitFileChunk {
   bilSummary: string; // Compact range string e.g. "1–3, 5, 8–10"
   excelRowSummary: string; // Compact Excel row numbers e.g. "2–4, 6, 9–11"
   rows: ParsedRow[];
-  writePicToColumnIndex?: number; // If set, writes picDisplayName into this 0-based column in exported file
+  writePicToColumnIndex?: number; // If set, writes assignedPendaftarName/picDisplayName into this 0-based column in exported file
 }
 
 export interface PicGroup {
   key: string;
   picDisplayName: string;
   safePicName: string;
+  assignedPendaftarName?: string;
   isBlankPic: boolean;
   totalRecords: number;
   bilList: number[];
@@ -128,6 +131,7 @@ export interface BilAllocationEntry {
   colAValue: string;
   picDisplayName: string;
   sourcePicLabel?: string;
+  pendaftarName?: string;
   isBlankPic: boolean;
   fileName: string;
   partNumber: number;
@@ -384,33 +388,9 @@ export interface PicAndPendaftarBreakdown {
 }
 
 export function buildPicAndPendaftarBreakdown(summary: SplitSummary): PicAndPendaftarBreakdown {
-  const pendaftarRows: PendaftarBreakdownRow[] = summary.groups.map((group) => {
-    const perSourceMap = new Map<string, { files: number; records: number }>();
-    for (const chunk of group.chunks) {
-      const src = (chunk.sourcePicLabel || group.picDisplayName).trim();
-      const prev = perSourceMap.get(src) || { files: 0, records: 0 };
-      prev.files += 1;
-      prev.records += chunk.recordCount;
-      perSourceMap.set(src, prev);
-    }
-    const memberPicsSummary =
-      group.breakdownNote ||
-      Array.from(perSourceMap.entries())
-        .map(([src, stats]) => `${src}: ${stats.records} (${stats.files} fail)`)
-        .join(' · ');
-
-    return {
-      pendaftarName: group.picDisplayName,
-      memberPicsSummary,
-      fileCount: group.chunks.length,
-      recordCount: group.totalRecords,
-      fileRange: formatChunksFileRange(group.chunks),
-      bilSummary: group.bilSummary,
-    };
-  });
-
   const orderedEntries: Array<{
     pendaftarName: string;
+    pendaftarOrder: number;
     sourcePicName: string;
     chunk: SplitFileChunk;
     order: number;
@@ -419,9 +399,17 @@ export function buildPicAndPendaftarBreakdown(summary: SplitSummary): PicAndPend
   let fallbackSeq = 0;
   for (const group of summary.groups) {
     for (const chunk of group.chunks) {
+      const pendaftarName = (
+        chunk.assignedPendaftarName ||
+        group.assignedPendaftarName ||
+        group.picDisplayName
+      ).trim();
+      const sourcePicName = (chunk.sourcePicLabel || group.picDisplayName).trim();
       orderedEntries.push({
-        pendaftarName: group.picDisplayName,
-        sourcePicName: (chunk.sourcePicLabel || group.picDisplayName).trim(),
+        pendaftarName,
+        pendaftarOrder:
+          chunk.pendaftarOrder !== undefined ? chunk.pendaftarOrder : fallbackSeq,
+        sourcePicName,
         chunk,
         order: chunk.sequenceOrder !== undefined ? chunk.sequenceOrder : fallbackSeq,
       });
@@ -433,6 +421,16 @@ export function buildPicAndPendaftarBreakdown(summary: SplitSummary): PicAndPend
   const hasDistinctSourcePics = orderedEntries.some(
     (item) => item.sourcePicName !== item.pendaftarName
   );
+
+  const pendaftarMap = new Map<
+    string,
+    {
+      pendaftarName: string;
+      minOrder: number;
+      chunks: SplitFileChunk[];
+      sourceStats: Map<string, { files: number; records: number }>;
+    }
+  >();
 
   const picMap = new Map<
     string,
@@ -453,6 +451,24 @@ export function buildPicAndPendaftarBreakdown(summary: SplitSummary): PicAndPend
   >();
 
   for (const item of orderedEntries) {
+    let pendEntry = pendaftarMap.get(item.pendaftarName);
+    if (!pendEntry) {
+      pendEntry = {
+        pendaftarName: item.pendaftarName,
+        minOrder: item.pendaftarOrder,
+        chunks: [],
+        sourceStats: new Map(),
+      };
+      pendaftarMap.set(item.pendaftarName, pendEntry);
+    } else if (item.pendaftarOrder < pendEntry.minOrder) {
+      pendEntry.minOrder = item.pendaftarOrder;
+    }
+    pendEntry.chunks.push(item.chunk);
+    const sStat = pendEntry.sourceStats.get(item.sourcePicName) || { files: 0, records: 0 };
+    sStat.files += 1;
+    sStat.records += item.chunk.recordCount;
+    pendEntry.sourceStats.set(item.sourcePicName, sStat);
+
     let picEntry = picMap.get(item.sourcePicName);
     if (!picEntry) {
       picEntry = {
@@ -480,6 +496,25 @@ export function buildPicAndPendaftarBreakdown(summary: SplitSummary): PicAndPend
     }
     pairEntry.chunks.push(item.chunk);
   }
+
+  const pendaftarRows: PendaftarBreakdownRow[] = Array.from(pendaftarMap.values())
+    .sort((a, b) => a.minOrder - b.minOrder)
+    .map((entry) => {
+      const memberPicsSummary = Array.from(entry.sourceStats.entries())
+        .map(([src, stats]) => `${src}: ${stats.records} (${stats.files} fail)`)
+        .join(' · ');
+      const allBils = entry.chunks.flatMap((c) => c.bilList);
+      const totalData = entry.chunks.reduce((sum, c) => sum + c.recordCount, 0);
+
+      return {
+        pendaftarName: entry.pendaftarName,
+        memberPicsSummary,
+        fileCount: entry.chunks.length,
+        recordCount: totalData,
+        fileRange: formatChunksFileRange(entry.chunks),
+        bilSummary: formatNumberRanges(allBils),
+      };
+    });
 
   const picRows: PicBreakdownSummaryRow[] = Array.from(picMap.values()).map((entry) => {
     const pendaftarEntries = Array.from(entry.pendaftarStats.entries());
@@ -903,6 +938,7 @@ function buildGroupFromSlices(
         colAValue: row.displayValues[0] || '',
         picDisplayName,
         sourcePicLabel: picDisplayName,
+        pendaftarName: picDisplayName,
         isBlankPic,
         fileName,
         partNumber,
@@ -951,18 +987,29 @@ function buildGroupFromSlices(
   };
 }
 
+function expandNameWithAliases(name: string): string[] {
+  const clean = name.trim();
+  if (!clean) return [];
+  const lower = clean.toLowerCase();
+  if (lower === 'ashawina') return ['Ashawina', 'Ashwina'];
+  if (lower === 'ashwina') return ['Ashwina', 'Ashawina'];
+  return [clean];
+}
+
 function matchPicNameList(rawPic: string, candidateNames: string[]): boolean {
   const trimmed = rawPic.trim();
   if (!trimmed || candidateNames.length === 0) return false;
   const lower = trimmed.toLowerCase();
 
-  for (const cand of candidateNames) {
-    const candClean = cand.trim().toLowerCase();
-    if (!candClean) continue;
-    if (lower === candClean) return true;
-    const escaped = candClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const rx = new RegExp(`\\b${escaped}\\b`, 'i');
-    if (rx.test(trimmed)) return true;
+  for (const baseCand of candidateNames) {
+    for (const cand of expandNameWithAliases(baseCand)) {
+      const candClean = cand.trim().toLowerCase();
+      if (!candClean) continue;
+      if (lower === candClean) return true;
+      const escaped = candClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(`\\b${escaped}\\b`, 'i');
+      if (rx.test(trimmed)) return true;
+    }
   }
   return false;
 }
@@ -1023,15 +1070,24 @@ function sliceRowsToExactFileCount(
   return slices;
 }
 
+interface ChunkDraftWithPendaftar {
+  sourcePicLabel: string;
+  assignedPendaftarName?: string;
+  pendaftarOrder?: number;
+  rows: ParsedRow[];
+  sequenceOrder: number;
+}
+
 function buildGroupFromChunkDrafts(
   key: string,
   picDisplayName: string,
   uniqueSafeName: string,
   isBlankPic: boolean,
-  drafts: Array<{ sourcePicLabel: string; rows: ParsedRow[]; sequenceOrder: number }>,
+  drafts: ChunkDraftWithPendaftar[],
   zipStructureMode: ZipStructureMode,
   writePicToColumnIndex: number | undefined,
-  allocationLog: BilAllocationEntry[]
+  allocationLog: BilAllocationEntry[],
+  assignedPendaftarSummary?: string
 ): PicGroup {
   const totalParts = drafts.length;
   const padWidth = totalParts >= 10 ? String(totalParts).length : 1;
@@ -1055,6 +1111,9 @@ function buildGroupFromChunkDrafts(
     const endRecordIndex = cumulativeIndex + sliceRows.length;
     cumulativeIndex = endRecordIndex;
 
+    const pendaftarLabel = draft.assignedPendaftarName || picDisplayName;
+    const sourcePicLabel = draft.sourcePicLabel || picDisplayName;
+
     for (let i = 0; i < sliceRows.length; i++) {
       const row = sliceRows[i];
       allRows.push(row);
@@ -1062,8 +1121,9 @@ function buildGroupFromChunkDrafts(
         bilNumber: row.sourceRecordNumber,
         excelRowNumber: row.sourceRowNumber,
         colAValue: row.displayValues[0] || '',
-        picDisplayName,
-        sourcePicLabel: draft.sourcePicLabel || picDisplayName,
+        picDisplayName: pendaftarLabel,
+        sourcePicLabel,
+        pendaftarName: draft.assignedPendaftarName,
         isBlankPic,
         fileName,
         partNumber,
@@ -1072,21 +1132,32 @@ function buildGroupFromChunkDrafts(
       });
     }
 
+    const safePendaftar = draft.assignedPendaftarName
+      ? sanitizeFileNamePart(draft.assignedPendaftarName)
+      : undefined;
+
     chunks.push({
       id: `${key}__part_${partNumber}`,
       picDisplayName,
       safePicName: uniqueSafeName,
-      sourcePicLabel: draft.sourcePicLabel,
+      sourcePicLabel,
+      assignedPendaftarName: draft.assignedPendaftarName,
+      pendaftarOrder: draft.pendaftarOrder,
       sequenceOrder: draft.sequenceOrder,
       partNumber,
       totalParts,
       fileName,
-      folderPath:
-        zipStructureMode === 'pic-zips'
-          ? `${uniqueSafeName}.zip/${fileName}`
+      folderPath: safePendaftar
+        ? zipStructureMode === 'pic-zips'
+          ? `${safePendaftar}.zip/${uniqueSafeName}/${fileName}`
           : zipStructureMode === 'pic-folders'
-          ? `${uniqueSafeName}/${fileName}`
-          : fileName,
+          ? `${safePendaftar}/${uniqueSafeName}/${fileName}`
+          : fileName
+        : zipStructureMode === 'pic-zips'
+        ? `${uniqueSafeName}.zip/${fileName}`
+        : zipStructureMode === 'pic-folders'
+        ? `${uniqueSafeName}/${fileName}`
+        : fileName,
       recordCount: sliceRows.length,
       startRecordIndex,
       endRecordIndex,
@@ -1094,7 +1165,7 @@ function buildGroupFromChunkDrafts(
       bilSummary: formatNumberRanges(bilList),
       excelRowSummary: formatNumberRanges(excelRowList),
       rows: sliceRows,
-      writePicToColumnIndex,
+      writePicToColumnIndex: draft.assignedPendaftarName ? writePicToColumnIndex : undefined,
     });
   }
 
@@ -1105,6 +1176,7 @@ function buildGroupFromChunkDrafts(
     key,
     picDisplayName,
     safePicName: uniqueSafeName,
+    assignedPendaftarName: assignedPendaftarSummary,
     isBlankPic,
     totalRecords: allRows.length,
     bilList: groupBilList,
@@ -1126,17 +1198,16 @@ export function groupAndSplitRecords(
     const activeRules = (config.pendaftarRules || []).filter(
       (r) => r.pendaftarName.trim() !== ''
     );
-    const parsedBuckets = activeRules.map((rule) => {
+    const parsedBuckets = activeRules.map((rule, ruleIdx) => {
       const memberNames = parseIndividualNames(rule.memberNamesText);
       return {
         id: rule.id,
+        pendaftarOrder: ruleIdx,
         pendaftarName: rule.pendaftarName.trim(),
         memberSlots: memberNames.map((m) => ({
           label: m,
           rows: [] as ParsedRow[],
         })),
-        sharedFileCount: 0,
-        sharedRecordCount: 0,
       };
     });
 
@@ -1196,103 +1267,128 @@ export function groupAndSplitRecords(
       }
     }
 
-    // Build chunk drafts strictly in PIC order:
-    // Ashwina -> Rafidah -> Zihan -> Nasir -> Atiqah -> Haslyn -> Liza
-    const bucketCount = parsedBuckets.length;
-    const groupChunkDrafts: Array<
-      Array<{ sourcePicLabel: string; rows: ParsedRow[]; sequenceOrder: number }>
-    > = Array.from({ length: bucketCount }, () => []);
-
-    let seqOrder = 0;
-    for (let rIdx = 0; rIdx < bucketCount; rIdx++) {
-      const bucket = parsedBuckets[rIdx];
-      for (const slot of bucket.memberSlots) {
-        for (let j = 0; j < slot.rows.length; j += maxPerFile) {
-          groupChunkDrafts[rIdx].push({
-            sourcePicLabel: slot.label,
-            rows: slot.rows.slice(j, j + maxPerFile),
-            sequenceOrder: seqOrder++,
-          });
-        }
-      }
-    }
-
-    // Split Liza (or splitPoolRows) into configured exact file count (default 48)
-    // and distribute files equally across the Pendaftar (e.g. 16 files each)
-    const targetSplitFiles =
-      typeof config.pendaftarSplitFileCount === 'number'
-        ? config.pendaftarSplitFileCount
-        : DEFAULT_PENDAFTAR_SPLIT_FILE_COUNT;
-    const splitSlices = sliceRowsToExactFileCount(splitPoolRows, targetSplitFiles, maxPerFile);
-    const splitLabel = splitPoolNames.length > 0 ? splitPoolNames.join('/') : 'Agihan';
-
-    if (bucketCount > 0 && splitSlices.length > 0) {
-      const baseFiles = Math.floor(splitSlices.length / bucketCount);
-      const extraFiles = splitSlices.length % bucketCount;
-      let fileCursor = 0;
-
-      for (let rIdx = 0; rIdx < bucketCount; rIdx++) {
-        const takeFiles = baseFiles + (rIdx < extraFiles ? 1 : 0);
-        for (let k = 0; k < takeFiles; k++) {
-          const slice = splitSlices[fileCursor++];
-          groupChunkDrafts[rIdx].push({
-            sourcePicLabel: splitLabel,
-            rows: slice,
-            sequenceOrder: seqOrder++,
-          });
-          parsedBuckets[rIdx].sharedFileCount += 1;
-          parsedBuckets[rIdx].sharedRecordCount += slice.length;
-        }
-      }
-    }
-
     const usedSafeNames = new Map<string, number>();
     const targetWriteCol = config.writePendaftarToTargetColumn
       ? Math.max(0, Math.min(COLUMN_COUNT_A_TO_V - 1, config.pendaftarTargetColumnIndex))
       : undefined;
 
     const groups: PicGroup[] = [];
+    let seqOrder = 0;
 
-    for (let rIdx = 0; rIdx < bucketCount; rIdx++) {
-      const bucket = parsedBuckets[rIdx];
-      const drafts = groupChunkDrafts[rIdx];
-      if (drafts.length === 0) continue;
+    // Build per-PIC groups strictly in order:
+    // Ashawina -> Rafidah -> Zihan -> Nasir -> Atiqah -> Haslyn -> Liza
+    for (const bucket of parsedBuckets) {
+      for (const slot of bucket.memberSlots) {
+        if (slot.rows.length === 0) continue;
 
-      const baseSafe = sanitizeFileNamePart(bucket.pendaftarName);
+        const baseSafe = sanitizeFileNamePart(slot.label);
+        const seenCount = usedSafeNames.get(baseSafe.toLowerCase()) || 0;
+        usedSafeNames.set(baseSafe.toLowerCase(), seenCount + 1);
+        const uniqueSafeName = seenCount === 0 ? baseSafe : `${baseSafe}_${seenCount + 1}`;
+
+        const drafts: ChunkDraftWithPendaftar[] = [];
+        for (let j = 0; j < slot.rows.length; j += maxPerFile) {
+          drafts.push({
+            sourcePicLabel: slot.label,
+            assignedPendaftarName: bucket.pendaftarName,
+            pendaftarOrder: bucket.pendaftarOrder,
+            rows: slot.rows.slice(j, j + maxPerFile),
+            sequenceOrder: seqOrder++,
+          });
+        }
+
+        const grp = buildGroupFromChunkDrafts(
+          `pic_${bucket.id}_${slot.label}`,
+          slot.label,
+          uniqueSafeName,
+          false,
+          drafts,
+          config.zipStructureMode,
+          targetWriteCol,
+          allocationLog,
+          bucket.pendaftarName
+        );
+        grp.breakdownNote = `Pendaftar: ${bucket.pendaftarName}`;
+        groups.push(grp);
+      }
+    }
+
+    // Split Liza (or splitPoolRows) into configured exact file count (default 48)
+    // and distribute files equally across all Pendaftar (e.g. 16 files each)
+    const targetSplitFiles =
+      typeof config.pendaftarSplitFileCount === 'number'
+        ? config.pendaftarSplitFileCount
+        : DEFAULT_PENDAFTAR_SPLIT_FILE_COUNT;
+    const splitSlices = sliceRowsToExactFileCount(splitPoolRows, targetSplitFiles, maxPerFile);
+    const splitLabel = splitPoolNames.length > 0 ? splitPoolNames.join('/') : 'Agihan';
+    const bucketCount = parsedBuckets.length;
+
+    if (splitSlices.length > 0) {
+      const baseSafe = sanitizeFileNamePart(splitLabel);
       const seenCount = usedSafeNames.get(baseSafe.toLowerCase()) || 0;
       usedSafeNames.set(baseSafe.toLowerCase(), seenCount + 1);
       const uniqueSafeName = seenCount === 0 ? baseSafe : `${baseSafe}_${seenCount + 1}`;
 
-      const grp = buildGroupFromChunkDrafts(
-        `pendaftar_${rIdx}_${bucket.pendaftarName}`,
-        bucket.pendaftarName,
-        uniqueSafeName,
-        false,
-        drafts,
-        config.zipStructureMode,
-        targetWriteCol,
-        allocationLog
-      );
+      const lizaDrafts: ChunkDraftWithPendaftar[] = [];
+      const lizaNoteParts: string[] = [];
 
-      const noteParts: string[] = [];
-      for (const slot of bucket.memberSlots) {
-        if (slot.rows.length > 0) {
-          const slotFiles = Math.ceil(slot.rows.length / maxPerFile);
-          noteParts.push(`${slot.label}: ${slot.rows.length} (${slotFiles} fail)`);
+      if (bucketCount > 0) {
+        const baseFiles = Math.floor(splitSlices.length / bucketCount);
+        const extraFiles = splitSlices.length % bucketCount;
+        let fileCursor = 0;
+
+        for (let rIdx = 0; rIdx < bucketCount; rIdx++) {
+          const bucket = parsedBuckets[rIdx];
+          const takeFiles = baseFiles + (rIdx < extraFiles ? 1 : 0);
+          let assignedDataCount = 0;
+          for (let k = 0; k < takeFiles; k++) {
+            const slice = splitSlices[fileCursor++];
+            assignedDataCount += slice.length;
+            lizaDrafts.push({
+              sourcePicLabel: splitLabel,
+              assignedPendaftarName: bucket.pendaftarName,
+              pendaftarOrder: bucket.pendaftarOrder,
+              rows: slice,
+              sequenceOrder: seqOrder++,
+            });
+          }
+          if (takeFiles > 0) {
+            lizaNoteParts.push(`${bucket.pendaftarName}: ${takeFiles} fail (${assignedDataCount} data)`);
+          }
+        }
+      } else {
+        for (const slice of splitSlices) {
+          lizaDrafts.push({
+            sourcePicLabel: splitLabel,
+            rows: slice,
+            sequenceOrder: seqOrder++,
+          });
         }
       }
-      if (bucket.sharedRecordCount > 0) {
-        noteParts.push(
-          `${splitLabel}: ${bucket.sharedRecordCount} (${bucket.sharedFileCount} fail)`
-        );
+
+      const lizaAssignedSummary =
+        parsedBuckets.length > 0
+          ? parsedBuckets.map((b) => b.pendaftarName).join(', ')
+          : undefined;
+
+      const lizaGrp = buildGroupFromChunkDrafts(
+        `pic_split_${splitLabel}`,
+        splitLabel,
+        uniqueSafeName,
+        false,
+        lizaDrafts,
+        config.zipStructureMode,
+        targetWriteCol,
+        allocationLog,
+        lizaAssignedSummary
+      );
+      if (lizaNoteParts.length > 0) {
+        lizaGrp.breakdownNote = `Pendaftar: ${lizaNoteParts.join(' · ')}`;
       }
-      if (noteParts.length > 0) {
-        grp.breakdownNote = noteParts.join(' · ');
-      }
-      groups.push(grp);
+      groups.push(lizaGrp);
     }
 
-    // Keep any unmapped PICs after the sequenced Pendaftar chunks so zero records are dropped
+    // Keep any unmapped PICs after the sequenced Pendaftar PICs so zero records are dropped
     const unmappedGroups = Array.from(unmappedMap.values()).sort((a, b) => {
       if (a.isBlankPic !== b.isBlankPic) return a.isBlankPic ? 1 : -1;
       return a.picDisplayName.localeCompare(b.picDisplayName, 'ms', { sensitivity: 'base' });
@@ -1304,7 +1400,7 @@ export function groupAndSplitRecords(
       usedSafeNames.set(baseSafe.toLowerCase(), seenCount + 1);
       const uniqueSafeName = seenCount === 0 ? baseSafe : `${baseSafe}_${seenCount + 1}`;
 
-      const drafts: Array<{ sourcePicLabel: string; rows: ParsedRow[]; sequenceOrder: number }> = [];
+      const drafts: ChunkDraftWithPendaftar[] = [];
       for (let j = 0; j < ugrp.rows.length; j += maxPerFile) {
         drafts.push({
           sourcePicLabel: ugrp.picDisplayName,
@@ -1323,7 +1419,7 @@ export function groupAndSplitRecords(
         undefined,
         allocationLog
       );
-      grp.breakdownNote = 'PIC di luar kumpulan pendaftar';
+      grp.breakdownNote = 'PIC di luar senarai pendaftar';
       groups.push(grp);
     }
 
@@ -1806,7 +1902,7 @@ export async function buildSplitWorkbookBytes(
       let nextValue: ExcelJS.CellValue = snap ? cloneCellValueForExport(snap.value) : null;
 
       if (isAssignedPicCol) {
-        nextValue = chunk.picDisplayName;
+        nextValue = chunk.assignedPendaftarName || chunk.picDisplayName;
         if (!snap) {
           const fallbackStyle =
             srcRow.cells[COL_INDEX_S]?.style ||
@@ -2183,11 +2279,14 @@ export async function buildAllocationReportBytes(
       chunk.bilList.length > 500
         ? `${chunk.bilSummary} (${chunk.bilList.length} rekod)`
         : chunk.bilList.join(', ');
+    const pendaftarLabel =
+      chunk.assignedPendaftarName || group.assignedPendaftarName || group.picDisplayName;
+    const sourcePicLabel = chunk.sourcePicLabel || group.picDisplayName;
     const row = wsFiles.addRow([
       idx + 1,
       chunk.fileName,
-      group.picDisplayName,
-      chunk.sourcePicLabel || group.picDisplayName,
+      pendaftarLabel,
+      sourcePicLabel,
       chunk.recordCount,
       chunk.bilSummary,
       chunk.excelRowSummary,
@@ -2265,7 +2364,7 @@ export async function buildAllocationReportBytes(
       entry.excelRowNumber,
       entry.colAValue || '-',
       entry.sourcePicLabel || entry.picDisplayName,
-      entry.picDisplayName,
+      entry.pendaftarName || entry.picDisplayName,
       entry.fileName,
       entry.recordInFile,
     ]);
@@ -2286,6 +2385,300 @@ export async function buildAllocationReportBytes(
 
   const buffer = await wb.xlsx.writeBuffer();
   return new Uint8Array(buffer as ArrayBuffer);
+}
+
+export async function buildPendaftarReportBytes(
+  analysis: SheetAnalysis,
+  summary: SplitSummary,
+  pendaftarName: string
+): Promise<Uint8Array> {
+  const wb = new ExcelJS.Workbook();
+  const safeSheetTag = sanitizeFileNamePart(pendaftarName).slice(0, 18) || 'Pendaftar';
+
+  const matchingChunks = summary.groups
+    .flatMap((group) => group.chunks.map((chunk) => ({ group, chunk })))
+    .filter(({ group, chunk }) => {
+      const target = (
+        chunk.assignedPendaftarName ||
+        group.assignedPendaftarName ||
+        group.picDisplayName
+      ).trim();
+      return target.toLowerCase() === pendaftarName.trim().toLowerCase();
+    })
+    .sort((a, b) => {
+      const ao = a.chunk.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
+      const bo = b.chunk.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
+      return ao - bo;
+    });
+
+  const allFileNames = new Set(matchingChunks.map((m) => m.chunk.fileName));
+  const totalRecords = matchingChunks.reduce((s, m) => s + m.chunk.recordCount, 0);
+  const allBils = matchingChunks.flatMap((m) => m.chunk.bilList);
+  const overallFileRange = formatChunksFileRange(matchingChunks.map((m) => m.chunk));
+  const overallBilRange = formatNumberRanges(allBils);
+
+  const picMap = new Map<string, SplitFileChunk[]>();
+  for (const { group, chunk } of matchingChunks) {
+    const pic = (chunk.sourcePicLabel || group.picDisplayName).trim();
+    const list = picMap.get(pic) || [];
+    list.push(chunk);
+    picMap.set(pic, list);
+  }
+
+  // Sheet 1: Pendaftar summary by PIC
+  const wsSummary = wb.addWorksheet(`Ringkasan_${safeSheetTag}`, {
+    views: [{ state: 'frozen', ySplit: 2 }],
+  });
+  wsSummary.columns = [
+    { width: 8 },
+    { width: 22 },
+    { width: 22 },
+    { width: 16 },
+    { width: 18 },
+    { width: 32 },
+    { width: 32 },
+  ];
+
+  const titleRow = wsSummary.addRow([
+    `LAPORAN AGIHAN DATA PENDAFTAR: ${pendaftarName.toUpperCase()}`,
+    '',
+    '',
+    '',
+    '',
+    '',
+    '',
+  ]);
+  styleReportSectionTitleRow(titleRow, 7, 'FFE2E8F0');
+  wsSummary.mergeCells(titleRow.number, 1, titleRow.number, 7);
+
+  const headerRow = wsSummary.addRow([
+    'No.',
+    'Nama Pendaftar',
+    'Nama PIC Asal',
+    'Jumlah Fail',
+    'Jumlah Data',
+    'Julat Fail Output',
+    'Julat Bil Data Asal',
+  ]);
+  styleReportHeaderRow(headerRow, 'FF0F766E');
+
+  let picIdx = 1;
+  for (const [picName, chunks] of picMap.entries()) {
+    const picRecords = chunks.reduce((s, c) => s + c.recordCount, 0);
+    const picBils = chunks.flatMap((c) => c.bilList);
+    const row = wsSummary.addRow([
+      picIdx++,
+      pendaftarName,
+      picName,
+      chunks.length,
+      picRecords,
+      formatChunksFileRange(chunks),
+      formatNumberRanges(picBils),
+    ]);
+    styleReportDataRow(row, [4, 5]);
+  }
+
+  const totalRow = wsSummary.addRow([
+    '',
+    `JUMLAH (${pendaftarName})`,
+    `${picMap.size} PIC`,
+    matchingChunks.length,
+    totalRecords,
+    overallFileRange,
+    overallBilRange,
+  ]);
+  styleReportTotalRow(totalRow, [4, 5]);
+
+  // Sheet 2: KPPU files for this Pendaftar
+  const wsFiles = wb.addWorksheet(`Senarai_Fail_${safeSheetTag}`, {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  wsFiles.columns = [
+    { width: 8 },
+    { width: 20 },
+    { width: 20 },
+    { width: 18 },
+    { width: 18 },
+    { width: 28 },
+    { width: 26 },
+    { width: 38 },
+  ];
+
+  const fileHeader = wsFiles.addRow([
+    'No.',
+    'Nama Fail Excel',
+    'Nama Pendaftar',
+    'PIC Asal',
+    'Jumlah Data Fail',
+    'Julat Bil Data Asal',
+    'Baris Excel Asal',
+    'Senarai Penuh No. Bil Asal',
+  ]);
+  fileHeader.height = 24;
+  fileHeader.eachCell((cell, colNum) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: colNum === 1 ? 'center' : colNum === 5 ? 'right' : 'left',
+      wrapText: true,
+    };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  matchingChunks.forEach(({ group, chunk }, idx) => {
+    const bilListText =
+      chunk.bilList.length > 500
+        ? `${chunk.bilSummary} (${chunk.bilList.length} rekod)`
+        : chunk.bilList.join(', ');
+    const row = wsFiles.addRow([
+      idx + 1,
+      chunk.fileName,
+      pendaftarName,
+      chunk.sourcePicLabel || group.picDisplayName,
+      chunk.recordCount,
+      chunk.bilSummary,
+      chunk.excelRowSummary,
+      bilListText,
+    ]);
+    row.eachCell((cell, colNum) => {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+      cell.alignment = {
+        vertical: 'top',
+        horizontal: colNum === 1 ? 'center' : colNum === 5 ? 'right' : 'left',
+        wrapText: true,
+      };
+    });
+  });
+
+  const fileTotalRow = wsFiles.addRow([
+    '',
+    `JUMLAH (${matchingChunks.length} fail)`,
+    pendaftarName,
+    `${picMap.size} PIC`,
+    totalRecords,
+    overallBilRange,
+    '-',
+    '-',
+  ]);
+  styleReportTotalRow(fileTotalRow, [5]);
+
+  // Sheet 3: Bil log for this Pendaftar
+  const wsLog = wb.addWorksheet(`Log_Bil_${safeSheetTag}`, {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+  wsLog.columns = [
+    { width: 14 },
+    { width: 16 },
+    { width: 24 },
+    { width: 18 },
+    { width: 20 },
+    { width: 24 },
+    { width: 18 },
+  ];
+
+  const colAHeader = analysis.columnHeaders[0] || 'Kolum A';
+  const logHeader = wsLog.addRow([
+    'Bil Data Asal',
+    'Baris Excel Asal',
+    `Kolum A (${colAHeader})`,
+    'PIC Asal',
+    'Nama Pendaftar',
+    'Fail Excel Diterima',
+    'Susunan Dalam Fail',
+  ]);
+  logHeader.height = 24;
+  logHeader.eachCell((cell) => {
+    cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    };
+  });
+
+  for (const entry of summary.allocationLog) {
+    if (!allFileNames.has(entry.fileName)) continue;
+    const row = wsLog.addRow([
+      entry.bilNumber,
+      entry.excelRowNumber,
+      entry.colAValue || '-',
+      entry.sourcePicLabel || entry.picDisplayName,
+      pendaftarName,
+      entry.fileName,
+      entry.recordInFile,
+    ]);
+    row.eachCell((cell, colNum) => {
+      cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: colNum === 1 || colNum === 2 || colNum === 7 ? 'center' : 'left',
+      };
+    });
+  }
+
+  const buffer = await wb.xlsx.writeBuffer();
+  return new Uint8Array(buffer as ArrayBuffer);
+}
+
+export async function generatePendaftarZipBlob(
+  analysis: SheetAnalysis,
+  summary: SplitSummary,
+  pendaftarName: string,
+  transformOptions: RowTransformOptions = DEFAULT_ROW_TRANSFORM_OPTIONS
+): Promise<Blob> {
+  const zip = new JSZip();
+  const safePendaftar = sanitizeFileNamePart(pendaftarName);
+  const reportBytes = await buildPendaftarReportBytes(analysis, summary, pendaftarName);
+  zip.file(`00_Laporan_${safePendaftar}.xlsx`, reportBytes);
+
+  const matchingChunks = summary.groups
+    .flatMap((group) => group.chunks)
+    .filter(
+      (chunk) =>
+        (chunk.assignedPendaftarName || '').trim().toLowerCase() ===
+        pendaftarName.trim().toLowerCase()
+    )
+    .sort((a, b) => {
+      const ao = a.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
+      const bo = b.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
+      return ao - bo;
+    });
+
+  for (let i = 0; i < matchingChunks.length; i++) {
+    const chunk = matchingChunks[i];
+    const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
+    zip.file(`${chunk.safePicName}/${chunk.fileName}`, bytes);
+    if ((i + 1) % 6 === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
+  return zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
 }
 
 export async function generatePicZipBlob(
@@ -2318,7 +2711,42 @@ export async function generateAllZipBlob(
   transformOptions: RowTransformOptions = DEFAULT_ROW_TRANSFORM_OPTIONS
 ): Promise<Blob> {
   const masterZip = new JSZip();
-  const total = summary.totalFiles + (includeAllocationReport ? 1 : 0);
+
+  const pendaftarBuckets = new Map<
+    string,
+    { pendaftarName: string; minOrder: number; chunks: SplitFileChunk[] }
+  >();
+  const unmappedGroups: PicGroup[] = [];
+
+  for (const group of summary.groups) {
+    const hasPendaftar = group.chunks.some((c) => Boolean(c.assignedPendaftarName));
+    if (!hasPendaftar) {
+      unmappedGroups.push(group);
+      continue;
+    }
+    for (const chunk of group.chunks) {
+      const pName = (chunk.assignedPendaftarName || '').trim();
+      if (!pName) continue;
+      let entry = pendaftarBuckets.get(pName);
+      const orderVal = chunk.pendaftarOrder ?? Number.MAX_SAFE_INTEGER;
+      if (!entry) {
+        entry = { pendaftarName: pName, minOrder: orderVal, chunks: [] };
+        pendaftarBuckets.set(pName, entry);
+      } else if (orderVal < entry.minOrder) {
+        entry.minOrder = orderVal;
+      }
+      entry.chunks.push(chunk);
+    }
+  }
+
+  const orderedPendaftarList = Array.from(pendaftarBuckets.values()).sort(
+    (a, b) => a.minOrder - b.minOrder
+  );
+
+  const reportTasks = includeAllocationReport
+    ? 1 + orderedPendaftarList.length
+    : 0;
+  const total = summary.totalFiles + reportTasks;
   let completed = 0;
 
   if (includeAllocationReport) {
@@ -2334,45 +2762,136 @@ export async function generateAllZipBlob(
   const isSingleAllDataGroup =
     summary.groups.length === 1 && summary.groups[0].key === '__ALL_DATA__';
 
-  if (zipStructureMode === 'pic-zips' && !isSingleAllDataGroup) {
-    for (const group of summary.groups) {
-      const picZip = new JSZip();
-      for (const chunk of group.chunks) {
-        const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
-        picZip.file(chunk.fileName, bytes);
+  if (orderedPendaftarList.length > 0) {
+    for (const pEntry of orderedPendaftarList) {
+      const safePendaftar = sanitizeFileNamePart(pEntry.pendaftarName);
+      const sortedChunks = [...pEntry.chunks].sort((a, b) => {
+        const ao = a.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
+        const bo = b.sequenceOrder ?? Number.MAX_SAFE_INTEGER;
+        return ao - bo;
+      });
+
+      let pendaftarReportBytes: Uint8Array | null = null;
+      if (includeAllocationReport) {
+        pendaftarReportBytes = await buildPendaftarReportBytes(
+          analysis,
+          summary,
+          pEntry.pendaftarName
+        );
+        const rootReportName = `00_Laporan_Pendaftar_${safePendaftar}.xlsx`;
+        masterZip.file(rootReportName, pendaftarReportBytes);
         completed += 1;
         if (onProgress) {
-          onProgress(completed, total, `${group.safePicName}.zip → ${chunk.fileName}`);
+          onProgress(completed, total, rootReportName);
         }
-        if (completed % 5 === 0) {
+      }
+
+      if (zipStructureMode === 'pic-zips') {
+        const pendaftarZip = new JSZip();
+        if (pendaftarReportBytes) {
+          pendaftarZip.file(`00_Laporan_${safePendaftar}.xlsx`, pendaftarReportBytes);
+        }
+        for (const chunk of sortedChunks) {
+          const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
+          pendaftarZip.file(`${chunk.safePicName}/${chunk.fileName}`, bytes);
+          completed += 1;
+          if (onProgress) {
+            onProgress(
+              completed,
+              total,
+              `${safePendaftar}.zip → ${chunk.safePicName}/${chunk.fileName}`
+            );
+          }
+          if (completed % 5 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        const pendaftarZipBytes = await pendaftarZip.generateAsync({
+          type: 'uint8array',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 6 },
+        });
+        masterZip.file(`${safePendaftar}.zip`, pendaftarZipBytes);
+      } else if (zipStructureMode === 'pic-folders') {
+        if (pendaftarReportBytes) {
+          masterZip.file(
+            `${safePendaftar}/00_Laporan_${safePendaftar}.xlsx`,
+            pendaftarReportBytes
+          );
+        }
+        for (const chunk of sortedChunks) {
+          const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
+          masterZip.file(`${safePendaftar}/${chunk.safePicName}/${chunk.fileName}`, bytes);
+          completed += 1;
+          if (onProgress) {
+            onProgress(
+              completed,
+              total,
+              `${safePendaftar}/${chunk.safePicName}/${chunk.fileName}`
+            );
+          }
+          if (completed % 5 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+      } else {
+        for (const chunk of sortedChunks) {
+          const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
+          masterZip.file(chunk.fileName, bytes);
+          completed += 1;
+          if (onProgress) {
+            onProgress(completed, total, chunk.fileName);
+          }
+          if (completed % 5 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+      }
+    }
+  }
+
+  // Also package any unmapped / non-pendaftar groups
+  if (unmappedGroups.length > 0) {
+    if (zipStructureMode === 'pic-zips' && !isSingleAllDataGroup) {
+      for (const group of unmappedGroups) {
+        const picZip = new JSZip();
+        for (const chunk of group.chunks) {
+          const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
+          picZip.file(chunk.fileName, bytes);
+          completed += 1;
+          if (onProgress) {
+            onProgress(completed, total, `${group.safePicName}.zip → ${chunk.fileName}`);
+          }
+          if (completed % 5 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+        }
+        const picZipBytes = await picZip.generateAsync({
+          type: 'uint8array',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 6 },
+        });
+        masterZip.file(`${group.safePicName}.zip`, picZipBytes);
+      }
+    } else {
+      const allChunks = unmappedGroups.flatMap((g) => g.chunks);
+      for (let i = 0; i < allChunks.length; i++) {
+        const chunk = allChunks[i];
+        const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
+        const zipPath =
+          zipStructureMode === 'pic-folders' && !isSingleAllDataGroup
+            ? `${chunk.safePicName}/${chunk.fileName}`
+            : chunk.fileName;
+        masterZip.file(zipPath, bytes);
+        completed += 1;
+
+        if (onProgress) {
+          onProgress(completed, total, chunk.fileName);
+        }
+
+        if ((i + 1) % 5 === 0) {
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
-      }
-      const picZipBytes = await picZip.generateAsync({
-        type: 'uint8array',
-        compression: 'DEFLATE',
-        compressionOptions: { level: 6 },
-      });
-      masterZip.file(`${group.safePicName}.zip`, picZipBytes);
-    }
-  } else {
-    const allChunks = summary.groups.flatMap((g) => g.chunks);
-    for (let i = 0; i < allChunks.length; i++) {
-      const chunk = allChunks[i];
-      const bytes = await buildSplitWorkbookBytes(analysis, chunk, transformOptions);
-      const zipPath =
-        zipStructureMode === 'pic-folders' && !isSingleAllDataGroup
-          ? `${chunk.safePicName}/${chunk.fileName}`
-          : chunk.fileName;
-      masterZip.file(zipPath, bytes);
-      completed += 1;
-
-      if (onProgress) {
-        onProgress(completed, total, chunk.fileName);
-      }
-
-      if ((i + 1) % 5 === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
       }
     }
   }

@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Download, Search } from 'lucide-react';
+import { Archive, Check, Copy, Download, FileSpreadsheet, Search } from 'lucide-react';
 import {
+  RowTransformOptions,
   SheetAnalysis,
   SplitSummary,
   buildAllocationReportBytes,
+  buildPendaftarReportBytes,
   buildPicAndPendaftarBreakdown,
   formatChunksFileRange,
-  formatGroupFileRange,
+  generatePendaftarZipBlob,
   triggerDownloadBlob,
 } from '../utils/excelSplitter';
 
@@ -14,6 +16,7 @@ interface BilLogViewProps {
   analysis: SheetAnalysis;
   summary: SplitSummary;
   sourceFileName: string;
+  transformOptions: RowTransformOptions;
   onPreviewChunk: (picKey: string, chunkId: string) => void;
 }
 
@@ -24,6 +27,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
   analysis,
   summary,
   sourceFileName,
+  transformOptions,
   onPreviewChunk,
 }) => {
   const [subMode, setSubMode] = useState<LogSubMode>('by-pic');
@@ -31,17 +35,38 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
   const [page, setPage] = useState(1);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportingPendaftar, setExportingPendaftar] = useState<string | null>(null);
 
   const colAHeader = analysis.columnHeaders[0] || 'Kolum A';
 
   const breakdown = useMemo(() => buildPicAndPendaftarBreakdown(summary), [summary]);
+
+  const filteredPendaftarRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return breakdown.pendaftarRows;
+    return breakdown.pendaftarRows.filter(
+      (r) =>
+        r.pendaftarName.toLowerCase().includes(q) ||
+        r.memberPicsSummary.toLowerCase().includes(q) ||
+        r.fileRange.toLowerCase().includes(q)
+    );
+  }, [breakdown.pendaftarRows, query]);
 
   const filteredGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return summary.groups;
     return summary.groups.filter((g) => {
       if (g.picDisplayName.toLowerCase().includes(q)) return true;
-      if (g.chunks.some((c) => (c.sourcePicLabel || '').toLowerCase().includes(q))) return true;
+      if ((g.assignedPendaftarName || '').toLowerCase().includes(q)) return true;
+      if (
+        g.chunks.some(
+          (c) =>
+            (c.sourcePicLabel || '').toLowerCase().includes(q) ||
+            (c.assignedPendaftarName || '').toLowerCase().includes(q)
+        )
+      ) {
+        return true;
+      }
       return g.bilList.some((b) => String(b) === q);
     });
   }, [summary.groups, query]);
@@ -76,6 +101,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
         String(entry.bilNumber).includes(q) ||
         String(entry.excelRowNumber).includes(q) ||
         entry.picDisplayName.toLowerCase().includes(q) ||
+        (entry.pendaftarName || '').toLowerCase().includes(q) ||
         (entry.sourcePicLabel || '').toLowerCase().includes(q) ||
         entry.colAValue.toLowerCase().includes(q) ||
         entry.fileName.toLowerCase().includes(q)
@@ -188,40 +214,42 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
 
       {subMode === 'by-pic' ? (
         <div className="space-y-4">
-          {filteredGroups.length > 0 && (
+          {filteredPendaftarRows.length > 0 && (
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3">
                 <div>
                   <h2 className="font-display text-sm font-semibold text-slate-900">
                     {breakdown.hasDistinctSourcePics
-                      ? 'Ringkasan Jumlah Fail & Data Mengikut Pendaftar'
+                      ? 'Ringkasan & Laporan Mengikut Pendaftar'
                       : 'Ringkasan Jumlah Fail & Data Diterima Setiap Orang'}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Jumlah fail dan jumlah rekod yang diterima oleh setiap {breakdown.hasDistinctSourcePics ? 'Pendaftar' : 'PIC atau individu'}
+                    Jumlah fail, jumlah data, serta muat turun laporan khas dan arkib ZIP atas nama setiap {breakdown.hasDistinctSourcePics ? 'Pendaftar' : 'PIC atau individu'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    const header = 'No.\tNama Pendaftar / PIC\tJumlah Fail\tJumlah Data Diterima\tFail Output Diterima\tJulat Bil Asal';
-                    const lines = filteredGroups.map((g, i) =>
+                    const header = 'No.\tNama Pendaftar / PIC\tPecahan PIC\tJumlah Fail\tJumlah Data Diterima\tFail Output Diterima\tJulat Bil Asal';
+                    const lines = filteredPendaftarRows.map((r, i) =>
                       [
                         i + 1,
-                        g.picDisplayName,
-                        g.chunks.length,
-                        g.totalRecords,
-                        formatGroupFileRange(g),
-                        g.bilSummary,
+                        r.pendaftarName,
+                        r.memberPicsSummary,
+                        r.fileCount,
+                        r.recordCount,
+                        r.fileRange,
+                        r.bilSummary,
                       ].join('\t')
                     );
                     const totalLine = [
                       '',
                       'JUMLAH KESELURUHAN',
-                      filteredGroups.reduce((s, g) => s + g.chunks.length, 0),
-                      filteredGroups.reduce((s, g) => s + g.totalRecords, 0),
-                      `${filteredGroups.length} ${breakdown.hasDistinctSourcePics ? 'pendaftar' : 'orang'}`,
-                      '-',
+                      `${filteredPendaftarRows.length} ${breakdown.hasDistinctSourcePics ? 'pendaftar' : 'orang'}`,
+                      filteredPendaftarRows.reduce((s, r) => s + r.fileCount, 0),
+                      filteredPendaftarRows.reduce((s, r) => s + r.recordCount, 0),
+                      formatChunksFileRange(summary.groups.flatMap((g) => g.chunks)),
+                      summary.totalRecords > 0 ? `1–${summary.totalRecords}` : '-',
                     ].join('\t');
                     handleCopy('summary-table', [header, ...lines, totalLine].join('\n'));
                   }}
@@ -252,39 +280,89 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                       <th className="py-2.5 px-3 text-right">Jumlah Fail</th>
                       <th className="py-2.5 px-3 text-right">Jumlah Data Diterima</th>
                       <th className="py-2.5 px-3">Fail Output Diterima</th>
-                      <th className="py-2.5 pl-3 pr-5">Julat Bil Data Asal</th>
+                      <th className="py-2.5 px-3">Julat Bil Data Asal</th>
+                      <th className="py-2.5 pl-3 pr-5 text-right">Laporan &amp; ZIP Pendaftar</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {filteredGroups.map((group, idx) => (
-                      <tr key={`sum-${group.key}`} className="hover:bg-slate-50/80">
+                    {filteredPendaftarRows.map((row, idx) => (
+                      <tr key={`sum-${row.pendaftarName}`} className="hover:bg-slate-50/80">
                         <td className="py-2.5 pl-5 pr-2 text-center font-mono tabular-nums text-slate-400">
                           {idx + 1}
                         </td>
-                        <td
-                          className={`py-2.5 px-3 font-medium ${
-                            group.isBlankPic ? 'text-amber-800 italic' : 'text-slate-900'
-                          }`}
-                        >
-                          <div>{group.picDisplayName}</div>
-                          {group.breakdownNote && (
-                            <div className="text-[11px] font-normal text-slate-500">
-                              {group.breakdownNote}
-                            </div>
-                          )}
+                        <td className="py-2.5 px-3 font-medium text-slate-900">
+                          <div>{row.pendaftarName}</div>
+                          {row.memberPicsSummary &&
+                            row.memberPicsSummary !== row.pendaftarName && (
+                              <div className="text-[11px] font-normal text-slate-500">
+                                {row.memberPicsSummary}
+                              </div>
+                            )}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-teal-800">
-                          {group.chunks.length.toLocaleString('ms-MY')}
+                          {row.fileCount.toLocaleString('ms-MY')}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">
-                          {group.totalRecords.toLocaleString('ms-MY')}
+                          {row.recordCount.toLocaleString('ms-MY')}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-700">
-                          {formatGroupFileRange(group)}
+                          {row.fileRange}
                         </td>
-                        <td className="py-2.5 pl-3 pr-5 font-mono tabular-nums text-slate-600">
-                          <div className="max-w-[260px] truncate" title={group.bilSummary}>
-                            {group.bilSummary}
+                        <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
+                          <div className="max-w-[200px] truncate" title={row.bilSummary}>
+                            {row.bilSummary}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pl-3 pr-5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={exportingPendaftar === `rpt:${row.pendaftarName}`}
+                              onClick={async () => {
+                                setExportingPendaftar(`rpt:${row.pendaftarName}`);
+                                try {
+                                  const bytes = await buildPendaftarReportBytes(
+                                    analysis,
+                                    summary,
+                                    row.pendaftarName
+                                  );
+                                  const blob = new Blob([bytes.buffer as ArrayBuffer], {
+                                    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                  });
+                                  const safeName = row.pendaftarName.replace(/[^a-zA-Z0-9_-]+/g, '_');
+                                  triggerDownloadBlob(blob, `00_Laporan_${safeName}.xlsx`);
+                                } finally {
+                                  setExportingPendaftar(null);
+                                }
+                              }}
+                              className="inline-flex min-h-[30px] items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <FileSpreadsheet className="h-3 w-3 text-teal-700" aria-hidden="true" />
+                              <span>Laporan_{row.pendaftarName}.xlsx</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={exportingPendaftar === `zip:${row.pendaftarName}`}
+                              onClick={async () => {
+                                setExportingPendaftar(`zip:${row.pendaftarName}`);
+                                try {
+                                  const blob = await generatePendaftarZipBlob(
+                                    analysis,
+                                    summary,
+                                    row.pendaftarName,
+                                    transformOptions
+                                  );
+                                  const safeName = row.pendaftarName.replace(/[^a-zA-Z0-9_-]+/g, '_');
+                                  triggerDownloadBlob(blob, `${safeName}.zip`);
+                                } finally {
+                                  setExportingPendaftar(null);
+                                }
+                              }}
+                              className="inline-flex min-h-[30px] items-center gap-1 rounded border border-teal-200 bg-teal-50/70 px-2 py-1 text-[11px] font-semibold text-teal-800 transition-colors hover:bg-teal-100/70 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Archive className="h-3 w-3" aria-hidden="true" />
+                              <span>{row.pendaftarName}.zip</span>
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -295,17 +373,18 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                       <td className="py-2.5 pl-5 pr-2" />
                       <td className="py-2.5 px-3">JUMLAH KESELURUHAN</td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-teal-800">
-                        {filteredGroups
-                          .reduce((s, g) => s + g.chunks.length, 0)
+                        {filteredPendaftarRows
+                          .reduce((s, r) => s + r.fileCount, 0)
                           .toLocaleString('ms-MY')}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {filteredGroups
-                          .reduce((s, g) => s + g.totalRecords, 0)
+                        {filteredPendaftarRows
+                          .reduce((s, r) => s + r.recordCount, 0)
                           .toLocaleString('ms-MY')}
                       </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-600" colSpan={2}>
-                        {filteredGroups.length} {breakdown.hasDistinctSourcePics ? 'pendaftar' : 'individu / PIC'}
+                      <td className="py-2.5 px-3 font-mono text-slate-600" colSpan={3}>
+                        {filteredPendaftarRows.length}{' '}
+                        {breakdown.hasDistinctSourcePics ? 'pendaftar' : 'individu / PIC'}
                       </td>
                     </tr>
                   </tfoot>
@@ -512,6 +591,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                         {group.picDisplayName}
                       </h3>
                       <span className="font-mono text-xs tabular-nums text-slate-500">
+                        {group.assignedPendaftarName ? `Pendaftar: ${group.assignedPendaftarName} · ` : ''}
                         {group.totalRecords} rekod · {group.chunks.length} fail · Baris Excel {group.excelRowSummary}
                       </span>
                     </div>
@@ -560,16 +640,27 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                             >
                               {chunk.fileName}
                             </button>
-                            {chunk.sourcePicLabel && (
+                            {chunk.assignedPendaftarName && (
                               <>
                                 <span className="text-slate-400" aria-hidden="true">
                                   ·
                                 </span>
-                                <span className="font-medium text-slate-800">
-                                  {chunk.sourcePicLabel}
+                                <span className="font-semibold text-teal-800">
+                                  Pendaftar: {chunk.assignedPendaftarName}
                                 </span>
                               </>
                             )}
+                            {chunk.sourcePicLabel &&
+                              chunk.sourcePicLabel !== group.picDisplayName && (
+                                <>
+                                  <span className="text-slate-400" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="font-medium text-slate-800">
+                                    {chunk.sourcePicLabel}
+                                  </span>
+                                </>
+                              )}
                             <span className="text-slate-400" aria-hidden="true">
                               ·
                             </span>
@@ -640,7 +731,7 @@ export const BilLogView: React.FC<BilLogViewProps> = ({
                             entry.isBlankPic ? 'text-amber-800 italic' : 'text-slate-900'
                           }`}
                         >
-                          {entry.picDisplayName}
+                          {entry.pendaftarName || entry.picDisplayName}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-700">
                           {entry.fileName}

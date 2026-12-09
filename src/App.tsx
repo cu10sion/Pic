@@ -159,7 +159,11 @@ export default function App() {
     if (!summary) return [];
     const query = searchQuery.trim().toLowerCase();
     return summary.groups.filter((group) => {
-      if (query && !group.picDisplayName.toLowerCase().includes(query)) {
+      if (
+        query &&
+        !group.picDisplayName.toLowerCase().includes(query) &&
+        !(group.assignedPendaftarName || '').toLowerCase().includes(query)
+      ) {
         return false;
       }
       if (filterMode === 'over' && group.totalRecords <= config.maxRecordsPerFile) {
@@ -1072,9 +1076,17 @@ export default function App() {
                       }
                       className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
                     >
-                      <option value="pic-zips">ZIP berasingan ikut nama PIC (cth: Ahmad_Faiz.zip)</option>
-                      <option value="pic-folders">Folder ikut nama PIC (cth: Ahmad_Faiz/*.xlsx)</option>
-                      <option value="flat">Semua fail .xlsx terus di root ZIP</option>
+                      <option value="pic-zips">
+                        {config.splitStrategy === 'pendaftar-grouping'
+                          ? 'ZIP ikut Pendaftar + Folder PIC & Laporan (cth: Don.zip → Ashawina/KPPU1.xlsx)'
+                          : 'ZIP berasingan ikut nama PIC (cth: Ahmad_Faiz.zip)'}
+                      </option>
+                      <option value="pic-folders">
+                        {config.splitStrategy === 'pendaftar-grouping'
+                          ? 'Folder ikut Pendaftar + PIC (cth: Don/Ashawina/KPPU1.xlsx)'
+                          : 'Folder ikut nama PIC (cth: Ahmad_Faiz/*.xlsx)'}
+                      </option>
+                      <option value="flat">Semua fail .xlsx &amp; Laporan Pendaftar di root ZIP</option>
                     </select>
                   </div>
 
@@ -1332,6 +1344,13 @@ export default function App() {
                 analysis={analysis}
                 summary={summary}
                 sourceFileName={workbookData.fileName}
+                transformOptions={{
+                  stripLeadingZerosColM: config.stripLeadingZerosColM,
+                  extractSeksyenColNToO: config.extractSeksyenColNToO,
+                  standardizeMPColumns: config.standardizeMPColumns,
+                  mpFontName: config.mpFontName,
+                  mpFontSize: config.mpFontSize,
+                }}
                 onPreviewChunk={handlePreviewChunk}
               />
             ) : (

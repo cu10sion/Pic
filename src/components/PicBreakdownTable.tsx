@@ -262,16 +262,27 @@ export const PicBreakdownTable: React.FC<PicBreakdownTableProps> = ({
                                   <span className="font-mono font-medium text-slate-900">
                                     {chunk.fileName}
                                   </span>
-                                  {chunk.sourcePicLabel && (
+                                  {chunk.assignedPendaftarName && (
                                     <>
                                       <span className="text-slate-400" aria-hidden="true">
                                         ·
                                       </span>
-                                      <span className="font-medium text-teal-800">
-                                        PIC Asal: {chunk.sourcePicLabel}
+                                      <span className="font-semibold text-teal-800">
+                                        Pendaftar: {chunk.assignedPendaftarName}
                                       </span>
                                     </>
                                   )}
+                                  {chunk.sourcePicLabel &&
+                                    chunk.sourcePicLabel !== chunk.picDisplayName && (
+                                      <>
+                                        <span className="text-slate-400" aria-hidden="true">
+                                          ·
+                                        </span>
+                                        <span className="font-medium text-slate-700">
+                                          PIC Asal: {chunk.sourcePicLabel}
+                                        </span>
+                                      </>
+                                    )}
                                   <span className="text-slate-400" aria-hidden="true">
                                     ·
                                   </span>

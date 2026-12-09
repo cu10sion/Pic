@@ -92,7 +92,8 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
             >
               {activeGroup.chunks.map((chunk) => (
                 <option key={chunk.id} value={chunk.id}>
-                  {chunk.fileName} ({chunk.sourcePicLabel ? `${chunk.sourcePicLabel} · ` : ''}
+                  {chunk.fileName} (
+                  {chunk.assignedPendaftarName ? `Pendaftar: ${chunk.assignedPendaftarName} · ` : ''}
                   {chunk.recordCount} rekod · Bil {chunk.bilSummary})
                 </option>
               ))}
@@ -188,7 +189,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                   row,
                   transformOptions,
                   activeChunk.writePicToColumnIndex,
-                  activeChunk.picDisplayName
+                  activeChunk.assignedPendaftarName || activeChunk.picDisplayName
                 );
                 return (
                   <tr key={`${row.sourceRowNumber}-${idx}`} className="hover:bg-slate-50/80">

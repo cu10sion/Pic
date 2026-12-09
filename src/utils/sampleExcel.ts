@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 
 const SAMPLE_PICS: Array<{ name: string; count: number }> = [
-  { name: 'Ashwina', count: 58 },
+  { name: 'Ashawina', count: 58 },
   { name: 'Rafidah', count: 47 },
   { name: 'Zihan', count: 52 },
   { name: 'Nasir', count: 44 },
